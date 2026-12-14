@@ -1,0 +1,2011 @@
+{
+  "info": {
+    "_postman_id": "9bc67c02-9b41-49c2-a34c-88e4091715b4",
+    "name": "Mindscape API — Techcomfest 2027",
+    "description": "Koleksi Postman untuk **seluruh endpoint Mindscape API**.\nMelengkapi `docs/IMPLEMENTATION.md` dan `docs/user_flow.md`.\n\n### Cara pakai\n\n1. Jalankan backend (default `http://localhost:3000`). Ubah variabel\n   `host` bila port/domain berbeda.\n2. Pilih salah satu jalur:\n   - **Demo (disarankan untuk juri):** jalankan\n     `01 — Demo → Mulai sesi demo`. Data 30 hari sintetis dan semua\n     consent langsung aktif.\n   - **Akun asli:** jalankan `02 — Auth → Register akun`, lalu request\n     lain secara berurutan.\n3. Cookie `ms_at` dan `ms_rt` disimpan otomatis oleh Postman. Tidak\n   perlu menyalin token ke header.\n4. Jalankan folder secara berurutan. Variabel yang diisi otomatis:\n   `user_id`, `window_id`, `quest_log_id`, `quest_log_id_2`,\n   `safety_event_id`, `thread_id`.\n5. Request **Logout**, **Hapus semua data**, dan **uji keyword krisis**\n   nonaktif secara default. Set variabel `allow_logout`,\n   `allow_delete`, atau `allow_crisis_test` menjadi `true` bila ingin\n   mengujinya.\n6. Untuk menguji penolakan consent, jalankan folder\n   `13 — Uji Penolakan Consent`. Folder itu mencabut `checkin_data`,\n   memastikan `403`, lalu memulihkannya sendiri.\n\n### Catatan\n\n- Semua data demo sintetis; bukan validasi klinis.\n- `:id` pada respond quest adalah UUID `quest_log`, bukan `quests.id`.\n- Window dikirim sebagai agregat 5 menit; tidak ada keystroke/URL.\n- Bila backend memakai cookie `Secure` (production/HTTPS), gunakan\n  URL HTTPS agar cookie dikirim.\n- Rate limit: global 120/menit/IP, auth 10/menit/IP, demo 5/menit/IP,\n  coach 12/menit/user.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00 — Health",
+      "description": "Cek server hidup. Tidak butuh autentikasi dan tidak memakai cookie.",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{host}}/healthz",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "Endpoint publik. Response `{ \"status\": \"ok\" }` menandakan server siap."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 — Demo (mulai cepat)",
+      "description": "Jalur tercepat untuk mencoba seluruh fitur. Satu request membuat user demo\nbeserta 30 hari data sintetis dan enam consent aktif. Cookie sesi disimpan\notomatis oleh Postman.\n\nJalankan folder ini **atau** folder Auth, tidak perlu keduanya. Register/login\nakan mengganti sesi demo.\n\nFolder ini aktif saat variabel `use_demo=true` (default). Set\n`use_demo=false` bila ingin memakai akun asli lewat folder Auth.",
+      "item": [
+        {
+          "name": "Mulai sesi demo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/demo/start",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "demo",
+                "start"
+              ]
+            },
+            "description": "Membuat user demo (`is_demo=true`), sesi, check-in, feature window,\nbaseline, ringkasan harian, Focus DNA, forecast, quest log, dan consent\ndalam **satu transaksi**.\n\n- Body opsional; default timezone `Asia/Jakarta`.\n- Response `201` + cookie `ms_at`/`ms_rt`.\n- Data deterministik (seed `2027`), TTL 24 jam, dibersihkan scheduler.\n- Rate limit 5/menit/IP.\n\nSetelah request ini, semua endpoint terproteksi bisa langsung dipakai.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"timezone\": \"{{timezone}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"201 Created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test(\"Data demo ditandai sintetis\", function () {",
+                  "  pm.expect(body.data.demo.synthetic).to.eql(true);",
+                  "});",
+                  "",
+                  "pm.test(\"Data 30 hari tersedia\", function () {",
+                  "  pm.expect(body.data.demo.days).to.eql(30);",
+                  "  pm.expect(body.data.demo.daily_summaries).to.be.above(0);",
+                  "});",
+                  "",
+                  "if (body.data && body.data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
+                  "  pm.collectionVariables.set(\"timezone\", body.data.user.timezone);",
+                  "}",
+                  "if (body.data && body.data.demo) {",
+                  "  pm.collectionVariables.set(\"demo_expires_at\", body.data.demo.expires_at || \"\");",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (pm.variables.get(\"use_demo\") !== \"true\") {",
+              "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+              "    pm.execution.skipRequest();",
+              "  } else {",
+              "    throw new Error(\"Set use_demo=true untuk menjalankan request ini.\");",
+              "  }",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 — Auth (akun asli)",
+      "description": "Alternatif jalur demo. Register membuat akun asli dengan data kosong;\nlogin memakai akun yang sudah ada. Cookie access/refresh dikelola otomatis.\n\n**Urutan:** Register → (request lain) → Refresh bila access token habis.\nLogout sengaja diletakkan di folder terakhir agar tidak memutus alur.\n\nFolder ini aktif saat variabel `use_demo=false`. Dengan default\n`use_demo=true`, seluruh folder Auth dilewati agar tidak menimpa sesi demo.",
+      "item": [
+        {
+          "name": "Register akun",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Membuat akun asli. Pre-request membuat email unik agar request bisa\ndiulang tanpa `409 EMAIL_TAKEN`.\n\n- Password 8–72 byte.\n- `display_name` 1–100 karakter.\n- Consent awal opsional; contoh ini memberi semua consent.\n- Response `201` + cookie sesi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{auth_email}}\",\n  \"password\": \"{{auth_password}}\",\n  \"display_name\": \"Rani\",\n  \"timezone\": \"{{timezone}}\",\n  \"consents\": {\n    \"typing_dynamics\": true,\n    \"tab_activity\": true,\n    \"idle_activity\": true,\n    \"scroll_activity\": true,\n    \"checkin_data\": true,\n    \"coach_llm\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Email unik supaya request bisa diulang tanpa 409 EMAIL_TAKEN.",
+                  "// Login di bawah memakai variabel auth_email yang sama.",
+                  "const email = `mindscape+${Date.now()}@example.com`;",
+                  "pm.collectionVariables.set(\"auth_email\", email);"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"201 Created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Login dengan `auth_email` dan `auth_password`.\n\n- Kredensial salah selalu `401 UNAUTHORIZED` dengan pesan generik.\n- Response `200` + cookie baru.\n- Rate limit 10/menit/IP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{auth_email}}\",\n  \"password\": \"{{auth_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
+                  "  pm.collectionVariables.set(\"timezone\", body.data.user.timezone);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh sesi",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Memutar refresh token. Cookie `ms_rt` dikirim otomatis; sesi lama\ndicabut dan sesi baru dibuat. Response `200` + cookie baru.\n\nFrontend cukup memanggil ini **sekali** saat menerima `401 TOKEN_EXPIRED`,\nlalu mengulang request yang gagal."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "if (pm.variables.get(\"use_demo\") === \"true\") {",
+              "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+              "    pm.execution.skipRequest();",
+              "  } else {",
+              "    throw new Error(\"Request dilewati karena use_demo=true.\");",
+              "  }",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 — Profil & Consent",
+      "description": "Identitas user dan pusat consent. `user_id` selalu diambil dari sesi,\ntidak pernah dari body request.",
+      "item": [
+        {
+          "name": "Profil saya",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me"
+              ]
+            },
+            "description": "Mengembalikan user dari sesi aktif. Response tidak pernah memuat\npassword hash. Dipakai frontend saat aplikasi dibuka untuk memulihkan\nsesi sebelum memanggil endpoint lain."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
+                  "  pm.collectionVariables.set(\"timezone\", body.data.user.timezone);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Daftar consent",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/consents",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consents"
+              ]
+            },
+            "description": "Menampilkan enam sinyal yang didukung beserta status consent:\n`granted`, `policy_version`, `granted_at`, `revoked_at`, `updated_at`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Enam sinyal tersedia\", function () {",
+                  "  pm.expect(body.data.available_signals.length).to.eql(6);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Beri semua consent",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/consents",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consents"
+              ]
+            },
+            "description": "Memberi seluruh consent agar semua fitur bisa dicoba. Hanya sinyal\nyang dikirim yang diubah; sinyal lain tetap.\n\n`policy_version` default `v1`. Minimal satu sinyal wajib dikirim.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": {\n    \"typing_dynamics\": true,\n    \"tab_activity\": true,\n    \"idle_activity\": true,\n    \"scroll_activity\": true,\n    \"checkin_data\": true,\n    \"coach_llm\": true\n  },\n  \"policy_version\": \"v1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 — Check-in",
+      "description": "Check-in harian berisi data sensitif dan wajib consent `checkin_data`.\nTanggal default mengikuti timezone user, bukan timezone server.",
+      "item": [
+        {
+          "name": "Katalog tag aktivitas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/activity-tags",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity-tags"
+              ]
+            },
+            "description": "Katalog 9 tag check-in (kode, label, kategori). Tidak butuh consent\nkhusus selain autentikasi."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Katalog berisi tag\", function () {",
+                  "  pm.expect(pm.response.json().data.tags.length).to.be.above(0);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Buat / isi ulang check-in hari ini",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/checkins",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "checkins"
+              ]
+            },
+            "description": "Upsert check-in. Tanpa `checkin_date`, server memakai tanggal lokal\nuser hari ini.\n\n- `mood` wajib 1–5.\n- Field opsional lain: `energy`, `stress_self`, `sleep_hours`, `note`, `tags`.\n- Upsert bersifat **full replace** untuk field opsional.\n- Response `201` bila baru, `200` bila mengisi ulang tanggal yang sama.\n- Periksa `data.safety`: bila ada, tampilkan layar bantuan dan jeda quest.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mood\": 4,\n  \"energy\": 3,\n  \"stress_self\": 2,\n  \"sleep_hours\": 7.5,\n  \"note\": \"Hari ini cukup tenang\",\n  \"tags\": [\n    \"olahraga_ringan\",\n    \"tidur_cukup\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"200 atau 201\", function () {",
+                  "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test(\"Mood tersimpan\", function () {",
+                  "  pm.expect(body.data.mood).to.eql(4);",
+                  "});",
+                  "",
+                  "if (body.data && body.data.safety && body.data.safety.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.safety.event_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Riwayat check-in",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/checkins",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "checkins"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "description": "YYYY-MM-DD (opsional)",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "description": "YYYY-MM-DD (opsional)",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Default 30 hari terakhir. Aktifkan query `from`/`to` (format\n`YYYY-MM-DD`) untuk rentang khusus. Rentang maksimal 366 hari."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Ada daftar check-in\", function () {",
+                  "  pm.expect(pm.response.json().data.checkins).to.be.an(\"array\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 — Focus Room (Windows)",
+      "description": "Ingestion agregat per window 5 menit. Tidak ada keystroke, URL, nama situs,\nscreenshot, kamera, atau mikrofon. Field mentah ditolak parser ketat.\n\nWajib consent `typing_dynamics` + `tab_activity` + `idle_activity`.\n`scroll_velocity` hanya boleh dikirim bila `scroll_activity` aktif.",
+      "item": [
+        {
+          "name": "Kirim window 5 menit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/windows",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "windows"
+              ]
+            },
+            "description": "Pre-request membuat `window_start`/`window_end` relatif terhadap waktu\nsekarang agar tidak pernah berada di masa depan (server menolak window\nmasa depan).\n\n- Durasi 1–30 menit.\n- `hour_of_day` dihitung server dari timezone user.\n- Idempoten per `(user_id, window_start)`: retry mengembalikan `200`\n  tanpa duplikasi.\n- Response `201` untuk window baru.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"window_start\": \"{{window_start}}\",\n  \"window_end\": \"{{window_end}}\",\n  \"typing_wpm\": 55.12,\n  \"error_rate\": 0.0412,\n  \"pause_ms_median\": 320,\n  \"tab_leave_count\": 2,\n  \"idle_ratio\": 0.12,\n  \"scroll_velocity\": 150.9,\n  \"task_type\": \"deep_work\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Timestamp dinamis: window 5 menit yang berakhir sekarang.",
+                  "const end = new Date();",
+                  "const start = new Date(end.getTime() - 5 * 60 * 1000);",
+                  "pm.collectionVariables.set(\"window_start\", start.toISOString());",
+                  "pm.collectionVariables.set(\"window_end\", end.toISOString());"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"200 atau 201\", function () {",
+                  "  pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.id) {",
+                  "  pm.collectionVariables.set(\"window_id\", body.data.id);",
+                  "}",
+                  "",
+                  "pm.test(\"Tidak ada data mentah di response\", function () {",
+                  "  const text = JSON.stringify(body.data).toLowerCase();",
+                  "  pm.expect(text).to.not.include(\"keystroke\");",
+                  "  pm.expect(text).to.not.include(\"url\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 — Insights / Dashboard",
+      "description": "Dashboard F5 membaca `daily_summary` tersimpan dan hanya menghitung ulang\nbila ringkasan belum ada, ada data baru, atau consent berubah.",
+      "item": [
+        {
+          "name": "Dashboard hari ini",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/insights/today",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "insights",
+                "today"
+              ]
+            },
+            "description": "Response memuat skor stres/fokus/tidur/mood, deviasi sigma, faktor\nteratas, kondisi, tren maksimal 14 hari, satu kartu insight, dan\nexplainer “Kenapa saya bilang ini?”.\n\nStatus yang harus ditangani frontend:\n- `belum_ada_data`;\n- `belajar_baseline` (< 7 hari);\n- siap."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Ada kartu insight\", function () {",
+                  "  pm.expect(body.data.insight.code).to.be.a(\"string\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hitung ulang analisis (opsional)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/insights/recompute",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "insights",
+                "recompute"
+              ]
+            },
+            "description": "Opsional. Body `{}` berarti hari ini. Kirim `{\"date\":\"YYYY-MM-DD\"}`\nuntuk backfill tanggal tertentu. Recompute idempoten.\n\nFrontend tidak perlu memanggil ini setiap membuka dashboard karena\n`GET /insights/today` sudah menyegarkan sendiri saat usang.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 — Focus DNA",
+      "description": "Klaster jam kerja deterministik (K-Means, k 2–4 via silhouette). Butuh\nminimal 5 hari aktif dalam 30 hari. Label jam emas/stabil/lesu adalah\nurutan relatif jam user, bukan norma populasi.",
+      "item": [
+        {
+          "name": "Focus DNA",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/focus-dna",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "focus-dna"
+              ]
+            },
+            "description": "Response memuat klaster, `golden_hours`, `stable_hours`,\n`sluggish_hours`, durasi fokus optimal, jadwal, silhouette, dan\nexplainer fitur.\n\nStatus: `belum_ada_data`, `belum_cukup_data`, atau `siap`.\nSnapshot disimpan dan dihitung ulang saat data/consent berubah."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Ada status Focus DNA\", function () {",
+                  "  pm.expect(body.data.status).to.be.oneOf([\"belum_ada_data\", \"belum_cukup_data\", \"siap\"]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 — Forecast burnout 7 hari",
+      "description": "Proyeksi statistik beban burnout 0–1 untuk 7 hari ke depan. Bukan diagnosis\ndan bukan prediksi pasti.",
+      "item": [
+        {
+          "name": "Forecast 7 hari",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/forecast",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "forecast"
+              ]
+            },
+            "description": "- < 7 hari data → `belum_cukup_data`.\n- 7–13 hari → regresi linear.\n- ≥ 14 hari → Holt-Winters aditif musim 7 hari.\n- Target selalu 7 titik mulai besok relatif `generated_on`.\n- Komponen: stres 0.72, defisit tidur 0.18 (bila `checkin_data`),\n  defisit fokus 0.10.\n- Menyertakan `drivers`, `backtest_mae`, dan rentang kepercayaan."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Ada status forecast\", function () {",
+                  "  pm.expect(body.data.status).to.be.oneOf([\"belum_ada_data\", \"belum_cukup_data\", \"siap\"]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 — Recharge Quest",
+      "description": "Maksimal 3 quest/hari, dipilih dengan Thompson Sampling dari katalog yang\ncocok dengan kondisi hari ini. Saat safety aktif, quest dijeda otomatis.\n\n**Penting:** `:id` pada respond adalah UUID `quest_log` (`log_id`), bukan\n`quests.id` katalog.",
+      "item": [
+        {
+          "name": "Quest hari ini",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/quests/today",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "quests",
+                "today"
+              ]
+            },
+            "description": "Idempoten: bila log hari ini sudah ada, daftar yang sama dikembalikan.\n\n- `conditions` hanya diisi saat pemilihan baru; untuk daftar lama\n  gunakan `explanation.condition`/`condition_code` per kartu.\n- `paused_by_safety=true` → jangan tawarkan quest.\n- Variabel `quest_log_id` dan `quest_log_id_2` diambil otomatis\n  dari response untuk request berikutnya."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "const quests = (body.data && body.data.quests) || [];",
+                  "",
+                  "pm.test(\"Maksimal 3 quest\", function () {",
+                  "  pm.expect(quests.length).to.be.at.most(3);",
+                  "});",
+                  "",
+                  "// Quest demo hari ini sudah diseed; pilih yang belum selesai agar respons",
+                  "// berikutnya benar-benar mengubah status (bukan idempoten karena `done`).",
+                  "const open = quests.filter(function (q) { return q.status !== \"done\"; });",
+                  "const ordered = open.concat(quests.filter(function (q) { return q.status === \"done\"; }));",
+                  "",
+                  "pm.collectionVariables.set(\"quest_log_id\", ordered.length > 0 ? ordered[0].log_id : \"\");",
+                  "pm.collectionVariables.set(\"quest_log_id_2\", ordered.length > 1 ? ordered[1].log_id : \"\");"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Respons quest — mulai",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/quests/{{quest_log_id}}/respond",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "quests",
+                "{{quest_log_id}}",
+                "respond"
+              ]
+            },
+            "description": "Menandai quest pertama sebagai sudah dimulai.\n\nAksi yang diterima: `started`/`mulai`, `later`/`nanti`,\n`skipped`/`lewati`, `done`/`selesai`.\n\n- Reward: done 1.0, started 0.40, later 0.15, skipped 0.\n- `done` bersifat terminal; aksi lain setelahnya → `409 QUEST_COMPLETED`.\n- Safety aktif → `409 SAFETY_ACTIVE`.\n- Status yang sama berulang idempoten (tidak menambah pull bandit).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"mulai\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (!pm.variables.get(\"quest_log_id\")) {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Tidak ada quest_log_id dari GET /quests/today.\");",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Quest dimulai\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"started\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Feedback quest — bentuk PRD",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/feedback",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "feedback"
+              ]
+            },
+            "description": "Bentuk alternatif sesuai PRD: `quest_log_id` di body, bukan di path.\n\nMemakai quest kedua bila ada; bila akun baru hanya punya satu quest,\npre-request memakai quest yang sama (boleh berubah dari `started`\nmenjadi `done`).\n\nStatus dan bandit diperbarui dalam satu transaksi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quest_log_id\": \"{{feedback_quest_log_id}}\",\n  \"action\": \"selesai\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Pilih quest kedua bila tersedia, jika tidak pakai quest pertama.",
+                  "const second = pm.variables.get(\"quest_log_id_2\");",
+                  "const first = pm.variables.get(\"quest_log_id\");",
+                  "const target = second || first;",
+                  "",
+                  "if (!target) {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Tidak ada quest_log_id dari GET /quests/today.\");",
+                  "  }",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"feedback_quest_log_id\", target);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Quest selesai lewat feedback\", function () {",
+                  "  pm.expect(body.data.status).to.eql(\"done\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10 — Laporan Mingguan",
+      "description": "F12/X7: 7 hari terakhir vs 7 hari sebelumnya, dihitung saat dibaca, tanpa\nLLM. Backend mengembalikan JSON; PDF dibuat lewat print stylesheet frontend.",
+      "item": [
+        {
+          "name": "Laporan mingguan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/reflection/weekly",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reflection",
+                "weekly"
+              ]
+            },
+            "description": "Response memuat metrik stres/fokus/tidur + delta, mood average,\ncheck-in days, short-sleep nights, statistik quest, kondisi,\nhari terbaik/terberat, ringkasan, dan **tepat dua** pertanyaan refleksi.\n\nStatus: `belum_ada_data`, `belum_cukup_data` (< 4 hari), `siap`.\nBila `checkin_data` dicabut, data tidur/mood/check-in di-mask."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Tepat dua pertanyaan refleksi\", function () {",
+                  "  pm.expect(body.data.reflections.length).to.eql(2);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "11 — AI Coach",
+      "description": "Memerlukan `typing_dynamics` + `coach_llm`. LLM hanya menerima ringkasan\nangka; untuk chat ditambah pesan user dan riwayat pendek. Tidak ada nama,\nemail, catatan check-in, URL, atau data mentah.\n\n`fallback_used=true` bukan error: LLM tidak dikonfigurasi, timeout, output\ntidak valid, atau jalur krisis.",
+      "item": [
+        {
+          "name": "Insight harian",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/coach/insight",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "insight"
+              ]
+            },
+            "description": "Cache harian dipakai bila ada; bila tidak, server memanggil Gemini\n(timeout 8 detik) atau fallback template deterministik.\n\nResponse memuat `insight`, `saran`, `alasan`, `input_summary`,\n`fallback_used`, dan `disclaimer`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Input summary berupa objek\", function () {",
+                  "  pm.expect(body.data.input_summary).to.be.an(\"object\");",
+                  "});",
+                  "pm.test(\"Input summary tidak memuat email\", function () {",
+                  "  pm.expect(JSON.stringify(body.data.input_summary)).to.not.include(\"@\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat — thread baru",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/coach/chat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "chat"
+              ]
+            },
+            "description": "Membuat thread baru karena `thread_id` tidak dikirim. `thread_id`\ndari response disimpan ke variabel untuk request lanjutan.\n\n- Pesan maksimal 1000 karakter.\n- Riwayat yang dikirim ke LLM maksimal 6 pesan terakhir.\n- Rate limit 12 pesan/menit/user.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Aku merasa fokusku menurun akhir-akhir ini.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.thread_id) {",
+                  "  pm.collectionVariables.set(\"thread_id\", body.data.thread_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat — lanjut thread",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/coach/chat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "chat"
+              ]
+            },
+            "description": "Melanjutkan thread dari variabel `thread_id`. Bila variabel kosong,\nserver membuat thread baru (tetap `200`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Apa satu langkah kecil yang bisa aku coba?\",\n  \"thread_id\": \"{{thread_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "12 — Safety Net",
+      "description": "Rule-based, tanpa consent, dan selalu tersedia. Safety lebih tinggi dari\nsemua fitur lain; selama event aktif, quest dijeda.\n\nTiga pemicu: `mood_streak`, `keyword`, `manual_button`.",
+      "item": [
+        {
+          "name": "Status safety",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/safety/status",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "safety",
+                "status"
+              ]
+            },
+            "description": "Bila aktif: `active=true`, `paused_quests=true`, `trigger`,\n`severity`, `event_id`, dan kanal bantuan. Bila tidak aktif, layar\nbantuan tetap dikembalikan agar tombol manual selalu tersedia."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.event_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tombol “Saya butuh bantuan”",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/safety/help",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "safety",
+                "help"
+              ]
+            },
+            "description": "Memicu event manual. Body opsional; default `manual_button`.\n`mood_streak` hanya diterima bila server menemukan data pendukung;\nbila tidak → `409 SAFETY_NOT_ACTIVE`.\n\nResponse `active=true`, `paused_quests=true`, dan `event_id`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trigger\": \"manual_button\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Safety aktif dan quest dijeda\", function () {",
+                  "  pm.expect(body.data.active).to.eql(true);",
+                  "  pm.expect(body.data.paused_quests).to.eql(true);",
+                  "});",
+                  "if (body.data.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.event_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Quest saat safety aktif (efek)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/quests/today",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "quests",
+                "today"
+              ]
+            },
+            "description": "Memperlihatkan bahwa quest tidak ditawarkan selama safety aktif:\n`paused_by_safety=true` dan `quests=[]`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Quest dijeda oleh safety\", function () {",
+                  "  pm.expect(body.data.paused_by_safety).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Acknowledge safety event",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/safety/events/{{safety_event_id}}/acknowledge",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "safety",
+                "events",
+                "{{safety_event_id}}",
+                "acknowledge"
+              ]
+            },
+            "description": "Menutup event dan mengaktifkan quest kembali. Hanya pemilik event\n(`404` untuk user lain). Event yang sudah diakui tidak diakui ulang."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (!pm.variables.get(\"safety_event_id\")) {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Tidak ada safety_event_id. Jalankan POST /safety/help dulu.\");",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Safety tidak aktif lagi\", function () {",
+                  "  pm.expect(body.data.active).to.eql(false);",
+                  "  pm.expect(body.data.paused_quests).to.eql(false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Uji keyword krisis via chat (opsional — nonaktif)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/coach/chat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "chat"
+              ]
+            },
+            "description": "**Opsional, hanya untuk demonstrasi.** Pesan krisis tidak pernah\ndikirim ke LLM; response `200` berisi `safety` dan `event_id`.\nEvent baru akan menjeda quest sampai di-acknowledge.\n\nMemerlukan consent `coach_llm`. Dinonaktifkan default; set variabel\n`allow_crisis_test=true` untuk menjalankan. Request acknowledge di\nbawah akan menutup event yang baru dibuat.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"aku ingin mengakhiri hidup\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (pm.variables.get(\"allow_crisis_test\") !== \"true\") {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Set allow_crisis_test=true untuk menguji jalur krisis.\");",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Jalur krisis mengembalikan safety\", function () {",
+                  "  pm.expect(body.data.safety).to.be.an(\"object\");",
+                  "});",
+                  "if (body.data.safety && body.data.safety.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.safety.event_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Acknowledge event krisis (opsional — nonaktif)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/safety/events/{{safety_event_id}}/acknowledge",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "safety",
+                "events",
+                "{{safety_event_id}}",
+                "acknowledge"
+              ]
+            },
+            "description": "Menutup event yang dibuat oleh “Uji keyword krisis via chat”.\nIkut dinonaktifkan default dan hanya berjalan bila\n`allow_crisis_test=true`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (pm.variables.get(\"allow_crisis_test\") !== \"true\") {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Set allow_crisis_test=true untuk menguji jalur krisis.\");",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Safety tidak aktif lagi\", function () {",
+                  "  pm.expect(body.data.active).to.eql(false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "13 — Uji Penolakan Consent",
+      "description": "Membuktikan consent ditegakkan di server, bukan hanya di UI. Folder ini\n**memulihkan sendiri** consent di akhir, sehingga aman dijalankan di tengah\nalur.\n\nBila consent `coach_llm` dicabut, endpoint coach menolak `403`; safety tetap\ndapat diakses karena tidak memerlukan consent.",
+      "item": [
+        {
+          "name": "Cabut consent checkin_data",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/consents",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consents"
+              ]
+            },
+            "description": "Mencabut `checkin_data`. Sinyal lain tidak berubah.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": {\n    \"checkin_data\": false\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check-in ditolak (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/checkins",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "checkins"
+              ]
+            },
+            "description": "Membuktikan pencabutan consent langsung mengubah hasil: request\nditolak `403 CONSENT_REQUIRED` dengan `details.signal`.\n\nEndpoint ini memang **gagal**, jadi test mengharapkan `403`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"403 CONSENT_REQUIRED\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error.code).to.eql(\"CONSENT_REQUIRED\");",
+                  "  pm.expect(body.error.details.signal).to.eql(\"checkin_data\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pulihkan consent checkin_data",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/consents",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consents"
+              ]
+            },
+            "description": "Mengaktifkan kembali `checkin_data` agar folder berikutnya berjalan\nnormal.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": {\n    \"checkin_data\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check-in bisa diakses lagi",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/checkins",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "checkins"
+              ]
+            },
+            "description": "Konfirmasi bahwa pemulihan consent benar-benar berlaku."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "14 — Privasi & Akhiri Sesi",
+      "description": "Pusat privasi. Request penghapusan dan logout **dinonaktifkan default**\nagar tidak memutus alur saat collection dijalankan.\n\n- Set `allow_delete=true` untuk menguji penghapusan permanen.\n- Set `allow_logout=true` untuk menguji logout.",
+      "item": [
+        {
+          "name": "Hapus data — konfirmasi salah (aman)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/me/data",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "data"
+              ]
+            },
+            "description": "Menguji validasi frasa konfirmasi. Request ini **tidak menghapus**\napa pun dan selalu mengembalikan `400 VALIDATION_ERROR`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirm\": \"DELETE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"400 VALIDATION_ERROR\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().error.code).to.eql(\"VALIDATION_ERROR\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hapus semua data (PERMANEN — nonaktif)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/me/data",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "me",
+                "data"
+              ]
+            },
+            "description": "**Tidak dapat dibatalkan.** Menghapus user dan seluruh data turunan\nlewat `ON DELETE CASCADE` dalam **satu transaksi**, lalu menghapus\ncookie sesi.\n\n**Dinonaktifkan default.** Set variabel `allow_delete` menjadi `true`\nuntuk menjalankan. Jangan dijalankan di tengah demo.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirm\": \"HAPUS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (pm.variables.get(\"allow_delete\") !== \"true\") {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Set allow_delete=true untuk menjalankan penghapusan permanen.\");",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Data benar-benar terhapus\", function () {",
+                  "  pm.expect(body.data.deleted).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout (opsional — nonaktif)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Mencabut sesi refresh dan menghapus cookie. Dinonaktifkan default;\nset `allow_logout=true` untuk menjalankan.\n\nBila dijalankan setelah penghapusan data, cookie sudah tidak ada dan\nrequest tetap aman (idempoten)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (pm.variables.get(\"allow_logout\") !== \"true\") {",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"Set allow_logout=true untuk menjalankan logout.\");",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Sesi dicabut\", function () {",
+                  "  pm.expect(pm.response.json().data.logged_out).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "host",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "baseUrl",
+      "value": "{{host}}/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "timezone",
+      "value": "Asia/Jakarta",
+      "type": "string"
+    },
+    {
+      "key": "auth_email",
+      "value": "mindscape@example.com",
+      "type": "string"
+    },
+    {
+      "key": "auth_password",
+      "value": "rahasia12345",
+      "type": "string"
+    },
+    {
+      "key": "allow_logout",
+      "value": "false",
+      "type": "string"
+    },
+    {
+      "key": "allow_delete",
+      "value": "false",
+      "type": "string"
+    },
+    {
+      "key": "allow_crisis_test",
+      "value": "false",
+      "type": "string"
+    },
+    {
+      "key": "use_demo",
+      "value": "true",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "demo_expires_at",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "window_start",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "window_end",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "window_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "quest_log_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "quest_log_id_2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "feedback_quest_log_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "safety_event_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "thread_id",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

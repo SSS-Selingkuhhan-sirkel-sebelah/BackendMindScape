@@ -1,0 +1,123 @@
+package repositories
+
+import (
+	"context"
+	"time"
+
+	"github.com/ehanz12/BackendMindScape/models/coach"
+	"github.com/ehanz12/BackendMindScape/models/ml"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// CoachRepository menyimpan pesan coach dan membaca data pendukung yang
+// boleh dikirim ke LLM (hanya angka agregat).
+type CoachRepository struct {
+	db *gorm.DB
+}
+
+func NewCoachRepository(db *gorm.DB) *CoachRepository {
+	return &CoachRepository{db: db}
+}
+
+// CreateMessage menyimpan satu pesan coach.
+func (r *CoachRepository) CreateMessage(ctx context.Context, message *coach.CoachMessage) error {
+	return r.db.WithContext(ctx).Create(message).Error
+}
+
+// CreateExchange menyimpan pesan pengguna dan balasan assistant sekaligus.
+func (r *CoachRepository) CreateExchange(ctx context.Context, userMessage, assistantMessage *coach.CoachMessage) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(userMessage).Error; err != nil {
+			return err
+		}
+		return tx.Create(assistantMessage).Error
+	})
+}
+
+// LatestDailyInsight mengambil insight harian terakhir sejak `since`.
+func (r *CoachRepository) LatestDailyInsight(ctx context.Context, userID uuid.UUID, since time.Time) (*coach.CoachMessage, error) {
+	var row coach.CoachMessage
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND kind = ? AND role = ? AND created_at >= ?",
+			userID, coach.CoachMessageDailyInsight, coach.CoachMessageRoleAssistant, since).
+		Order("created_at DESC").
+		First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// ThreadMessages mengambil pesan terakhir pada satu thread, urut kronologis.
+// Pemanggil membatasi jumlahnya agar prompt tetap pendek.
+func (r *CoachRepository) ThreadMessages(ctx context.Context, userID, threadID uuid.UUID, limit int) ([]coach.CoachMessage, error) {
+	if limit <= 0 {
+		return []coach.CoachMessage{}, nil
+	}
+	var rows []coach.CoachMessage
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND thread_id = ? AND kind = ?", userID, threadID, coach.CoachMessageChat).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	// Balik agar kronologis (lama -> baru) untuk prompt.
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	return rows, nil
+}
+
+// ThreadBelongsToUser memastikan thread tidak bisa diakses user lain.
+func (r *CoachRepository) ThreadBelongsToUser(ctx context.Context, userID, threadID uuid.UUID) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).
+		Model(&coach.CoachMessage{}).
+		Where("user_id = ? AND thread_id = ?", userID, threadID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// LatestForecastRisk mengambil risiko burnout terdekat yang relevan. Forecast
+// belum menjadi fitur wajib; bila tidak ada baris, hasilnya nil.
+func (r *CoachRepository) LatestForecastRisk(ctx context.Context, userID uuid.UUID, today time.Time) (*float64, error) {
+	var values []float64
+	err := r.db.WithContext(ctx).
+		Model(&ml.Forecast{}).
+		Where("user_id = ? AND generated_on <= ? AND target_date >= ?", userID, today, today).
+		Order("generated_on DESC, target_date ASC").
+		Limit(1).
+		Pluck("burnout_risk", &values).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(values) == 0 {
+		return nil, nil
+	}
+	return &values[0], nil
+}
+
+// SluggishHours mengambil jam lesu dari snapshot Focus DNA aktif. Dipakai
+// sebagai petunjuk jam rawan distraksi di ringkasan coach.
+func (r *CoachRepository) SluggishHours(ctx context.Context, userID uuid.UUID) ([]int16, error) {
+	var clusters []ml.FocusCluster
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND is_current = ? AND label = ?", userID, true, ml.FocusClusterLesu).
+		Order("cluster_idx ASC").
+		Find(&clusters).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, cluster := range clusters {
+		if len(cluster.PeakHours) > 0 {
+			return append([]int16{}, cluster.PeakHours...), nil
+		}
+	}
+	return nil, nil
+}

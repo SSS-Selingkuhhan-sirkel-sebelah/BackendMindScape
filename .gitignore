@@ -1,0 +1,27 @@
+# Environment & secret
+.env
+.env.*
+!.env.example
+
+# Binary & build output
+/mindscape-api
+/bin/
+/dist/
+*.exe
+*.out
+
+# Test & coverage
+coverage.out
+coverage.html
+*.test
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Log
+*.log
+/tmp/
