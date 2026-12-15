@@ -112,7 +112,7 @@ func LoadEnv() error {
 
 		LLMProvider: getEnvString("LLM_PROVIDER", "gemini"),
 		LLMAPIKey:   os.Getenv("GEMINI_API_KEY"),
-		LLMModel:    getEnvString("LLM_MODEL", "gemini-2.0-flash"),
+		LLMModel:    getEnvString("LLM_MODEL", "gemini-3.8-flash"),
 		LLMTimeout:  getEnvDuration("LLM_TIMEOUT", 8*time.Second),
 	}
 

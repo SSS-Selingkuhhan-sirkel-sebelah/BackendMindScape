@@ -141,9 +141,10 @@ Tidak ada tabel baru yang dibuat: seluruh kebutuhan F1–F13 sudah tersedia di `
 | `services/focus_dna_engine.go` | Ekstraksi profil per jam + masking consent, standardisasi z, K-Means deterministik (farthest-first semua seed, inertia terkecil), silhouette untuk memilih `k` 2–4, peringkat klaster + label, skor fokus relatif, estimasi durasi, dan penyusun blok jadwal. |
 | `services/focus_dna_service.go` | Orkestrasi F9: cek kesegaran snapshot, deteksi snapshot sintetis/missing metadata, recompute, override durasi dari median sesi fokus (90 hari, clamp 15–120, bulat 5), mapping snapshot ke response, metadata JSONB (jam, fitur, hari aktif, window, sumber durasi). |
 | `dto/focus_dna.go` | Response `GET /v1/focus-dna` tanpa `user_id`: status, jam emas/stabil/lesu, durasi optimal, klaster, jadwal, explainer, disclaimer. |
-| `services/llm_client.go` | Antarmuka `LLMClient` + `GeminiClient`: REST `generateContent`, API key di header `x-goog-api-key`, timeout default 8 detik, batas respons 1 MiB, error non-2xx diteruskan sebagai error (bukan panic). `NewGeminiClient` mengembalikan `nil` bila provider bukan Gemini atau key kosong. |
+| `services/llm_client.go` | Antarmuka `LLMClient` + `GeminiClient`: REST `generateContent`, model default `gemini-3.8-flash` (bisa diubah via `LLM_MODEL`), API key di header `x-goog-api-key`, timeout default 8 detik, batas respons 1 MiB, error non-2xx diteruskan sebagai error (bukan panic). `NewGeminiClient` mengembalikan `nil` bila provider bukan Gemini atau key kosong. |
 | `services/safety_keywords.go` | `CrisisRule`, daftar aturan krisis, dan `DetectCrisisKeywords` deterministik. Normalisasi huruf kecil/tanda baca; hasil hanya nama aturan, bukan teks pengguna. |
-| `services/coach_service.go` | Inti F7: `DailyInsight` dengan cache harian, `Chat` dengan riwayat pendek, pembangun ringkasan input (tanpa PII), prompt guardrail, parsing/validasi output JSON, fallback template, deteksi krisis sebelum LLM, dan kartu bantuan. Phase 9 menambahkan pencatatan `safety_events` pada jalur krisis (best-effort). |
+| `services/coach_service.go` | Inti F7: `DailyInsight` dengan cache harian, `Chat` dengan riwayat pendek, pembangun ringkasan input (tanpa PII), prompt guardrail + `scope`, parsing/validasi output JSON, fallback template, deteksi krisis sebelum LLM, dan kartu bantuan. Phase 9 menambahkan pencatatan `safety_events` pada jalur krisis (best-effort). |
+| `services/coach_scope.go` | Gerbang scope deterministik chat: klasifikasi `app_info`/`off_topic`/`on_topic` tanpa jaringan, jawaban akurat tentang tujuan/fitur/privasi Mindscape, dan penolakan sopan untuk pertanyaan umum di luar topik. Dipakai sebelum LLM dan saat LLM menandai `scope="off_topic"`. |
 | `repositories/coach_repository.go` | `CreateMessage`, `CreateExchange` (transaksi user+assistant), `LatestDailyInsight`, `ThreadMessages`, `ThreadBelongsToUser`, `LatestForecastRisk`, `SluggishHours`. |
 | `dto/coach.go` | `CoachChatRequest` (validasi pesan ≤1000 karakter + UUID thread), response insight/chat/safety/help resource/input summary, mapping tanpa `user_id`. Phase 9 menambah `event_id` + disclaimer pada kartu safety. |
 | `handlers/coach_handler.go` | `GET /v1/coach/insight` dan `POST /v1/coach/chat`; chat memakai `parseStrictBody` sehingga field asing seperti `user_id` ditolak. |
@@ -229,7 +230,7 @@ Tidak ada tabel baru yang dibuat: seluruh kebutuhan F1–F13 sudah tersedia di `
 | `tests/insight_today_integration_test.go` | **Integration** F5/F14: dashboard otomatis menyegarkan ringkasan, tren 14 hari, insight utama + explainer, GET kedua tidak menghitung ulang, data baru memicu penyegaran, learning baseline, user tanpa data, isolasi antar user, 401, 405, dan consent. |
 | `services/focus_dna_engine_test.go` | Unit test F9: pemilihan `k` via silhouette, determinisme K-Means, masking fitur saat consent dicabut, label & jam emas/lesu, penolakan profil identik, aturan jadwal berat-pagi dan rollover besok, median durasi sesi, serta hitung hari aktif/jam unik. |
 | `tests/focus_dna_integration_test.go` | **Integration** F9: hitung pertama, snapshot dipakai ulang, recompute saat window/consent berubah, durasi dari sesi fokus, status data kurang/tanpa data, isolasi ritme antar user, jalur demo (snapshot sintetis diganti mesin asli), 401, 405, dan 403 consent typing. |
-| `services/coach_service_test.go` | Unit test F7: deteksi kata krisis, validasi output insight/chat (JSON, maks 3 saran, batas 120 kata, penolakan istilah diagnosis/obat), fallback learning/tanpa data, `NewGeminiClient` (key/provider), serta `GeminiClient` lewat `httptest` (header key, path model, key tidak di URL/body, error non-2xx). |
+| `services/coach_service_test.go` | Unit test F7: deteksi kata krisis, validasi output insight/chat (JSON, `scope`, maks 3 saran, batas 120 kata, penolakan istilah diagnosis/obat), klasifikasi scope pesan aplikasi/off-topic/on-topic beserta jawaban deterministiknya, fallback learning/tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient` (key/provider), serta `GeminiClient` lewat `httptest` (header key, path model, key tidak di URL/body, error non-2xx). |
 | `tests/coach_integration_test.go` | **Integration** F7: insight fallback + cache harian, chat thread baru & lanjutan, pesan krisis tanpa LLM dan tanpa riwayat chat, validasi pesan kosong/panjang/thread invalid/field `user_id`, thread milik user lain 404, consent `coach_llm` 403, 401, dan 405. |
 | `services/safety_service_test.go` | Unit test F8: deteksi streak mood berakhir hari ini/kemarin, pemutusan oleh mood normal/gap, persentil nearest-rank, dan status safety (aktif → `pause_quests`, idle → bantuan tetap tersedia). |
 | `tests/safety_integration_test.go` | **Integration** F8: status awal tanpa data, tombol manual + acknowledge, mood streak 3 hari + stres ≥ p90 personal, dedupe event harian, kata kunci pada catatan check-in (raw text tidak disimpan), kata kunci chat mencatat event, acknowledge lintas user 404, ketersediaan tanpa consent, validasi trigger/field asing/UUID, 401, dan 405. |
@@ -297,6 +298,9 @@ Catatan:
 - Input ke LLM hanya ringkasan angka: skor stres/fokus, deviasi sigma, `top_factors`, kondisi, jam tidur, risiko forecast, jam rawan, status baseline. Tidak ada nama, email, catatan, URL, atau data mentah.
 - `GET /coach/insight` menyimpan hasil di `coach_messages` (`kind=daily_insight`). Request berikutnya memakai baris yang sama bila ringkasan input hari itu identik; cache fallback dihitung ulang saat LLM kembali tersedia.
 - `POST /coach/chat` membatasi riwayat ke 6 pesan terakhir dan pesan pengguna maksimal 1000 karakter. Thread hanya dapat dilanjutkan oleh pemiliknya (`404` untuk thread user lain).
+- Chat memiliki gerbang scope deterministik (`services/coach_scope.go`) sebelum LLM: pertanyaan tentang tujuan/fitur/privasi Mindscape dijawab dengan fakta Mindscape; pertanyaan umum di luar topik (mis. “kapan Indonesia merdeka?”) ditolak sopan dan dialihkan ke topik wellbeing. Kedua jalur tidak memanggil LLM, memakai `fallback_used=true`, dan tetap divalidasi thread-nya. Untuk pesan lain, LLM diminta mengisi `scope: "on_topic"|"off_topic"`; bila LLM menandai `off_topic`, teks LLM dibuang dan diganti balasan deterministik yang sama.
+- Saat LLM tidak tersedia/gagal/timeout, chat memakai fallback template deterministik (`fallback_used=true`); pesan yang sudah dikenali sebagai pertanyaan aplikasi/off-topic tetap memakai jawaban scope deterministik, bukan template wellbeing.
+- Model default Gemini adalah `gemini-3.8-flash` (dapat diubah lewat `LLM_MODEL`); API key hanya dikirim lewat header `x-goog-api-key` di server.
 - Rate limit coach bersifat **per user** (bukan per IP) dan default 12 pesan/menit; dapat diatur lewat `COACH_RATE_LIMIT_PER_MIN`.
 - Bila `LLM_PROVIDER != gemini`, `GEMINI_API_KEY` kosong, timeout, error API, atau output tidak valid, coach mengembalikan template deterministik dengan `fallback_used=true`. Fitur tetap dapat didemokan tanpa key.
 - Pesan yang terdeteksi mengandung kata krisis **tidak pernah dikirim ke LLM**. Response `200` berisi `safety` + kanal bantuan (Kemenkes 119 ext. 8, darurat 112, orang tepercaya) dan `fallback_used=true`. Teks krisis tidak disimpan ke riwayat chat agar tidak terkirim pada pesan berikutnya.
@@ -1019,9 +1023,37 @@ Bila pesan mengandung indikasi krisis, LLM **tidak dipanggil**. Response tetap `
 }
 ```
 
+Bila pengguna bertanya tentang aplikasi, server menjawab deterministik tanpa memanggil LLM:
+
+```http
+POST /api/v1/coach/chat
+Content-Type: application/json
+
+{ "message": "Apa tujuan aplikasi ini dibuat?" }
+```
+
+```json
+{
+  "data": {
+    "thread_id": "5d0b0f9e-2a6f-4a0e-9d2e-4f3f8b1a7c11",
+    "reply": "Mindscape adalah aplikasi pendamping refleksi kesejahteraan untuk pelajar, mahasiswa, dan pekerja muda. ...",
+    "saran": [
+      "Tanyakan cara membaca ringkasan stres, fokus, atau tidurmu di Mindscape.",
+      "Atur consent atau hapus data kapan saja melalui Pusat Privasi."
+    ],
+    "fallback_used": true,
+    "created_at": "2026-12-12T07:16:02.654321Z",
+    "disclaimer": "Coach adalah pendamping refleksi dari pola data agregat, bukan diagnosis, nasihat medis, atau layanan darurat."
+  },
+  "error": null
+}
+```
+
+Pertanyaan umum di luar cakupan (misalnya “Kapan Indonesia merdeka?”) mendapat balasan sopan yang menyatakan pertanyaan itu di luar cakupan Mindscape Coach dan mengalihkan ke refleksi wellbeing — tidak ada fakta umum yang dikarang.
+
 Catatan:
 - `input_summary` adalah satu-satunya data yang dikirim ke LLM; response menampilkannya agar insight dapat dijelaskan.
-- `fallback_used=true` berarti kalimat berasal dari template, bukan LLM (key kosong, error, timeout, output tidak valid, atau jalur krisis).
+- `fallback_used=true` berarti kalimat berasal dari template, bukan LLM (key kosong, error, timeout, output tidak valid, jalur krisis, atau pertanyaan scope aplikasi/off-topic yang dijawab deterministik).
 - `latency_ms`/`model` hanya muncul bila LLM benar-benar dipakai.
 - `safety` hanya muncul pada jalur krisis. Percakapan normal disimpan di `coach_messages` milik user; teks krisis tidak disimpan sebagai riwayat chat.
 
@@ -2181,9 +2213,10 @@ Semua status tetap `200` agar UI dapat merender empty/learning state.
 1. Handler memakai `parseStrictBody` (field asing ditolak), menormalisasi pesan, dan memvalidasi panjang 1–1000 karakter serta UUID `thread_id` bila ada.
 2. **Sebelum** memanggil LLM (dan sebelum memeriksa thread), service menjalankan `DetectCrisisKeywords`. Bila cocok, tidak ada panggilan LLM, tidak ada pembacaan ringkasan, dan tidak ada penyimpanan teks krisis ke riwayat chat; server hanya mengembalikan `safety`.
 3. Untuk pesan biasa, bila `thread_id` dikirim, service memastikan thread berisi pesan milik user tersebut; thread user lain menghasilkan `404`.
-4. Service membaca ringkasan hari ini, mengambil maksimal 6 pesan terakhir pada thread, lalu meminta balasan LLM.
-5. Output divalidasi (`reply` wajib, maksimal 3 saran, ±120 kata, tanpa istilah medis terlarang). Bila gagal/timeout/key kosong, dipakai fallback.
-6. Pesan pengguna + balasan assistant disimpan dalam satu transaksi (`CreateExchange`). Jalur krisis tidak menyimpan pesan; audit memakai `safety_events` (hanya nama aturan) yang dicatat oleh `SafetyService.RecordKeyword`.
+4. Service membaca ringkasan hari ini, lalu menjalankan gerbang scope deterministik (`classifyCoachMessage`). Bila pesan adalah pertanyaan tentang Mindscape (`app_info`) atau jelas di luar topik (`off_topic`), service langsung memakai balasan deterministik tanpa memanggil LLM (tetap menyimpan pasangan pesan dengan `fallback_used=true`, `model=nil`).
+5. Untuk pesan on-topic, service mengambil maksimal 6 pesan terakhir pada thread dan meminta balasan LLM dengan field `scope`. Bila LLM mengembalikan `scope="off_topic"`, teks LLM tidak dipakai dan diganti balasan off-topic deterministik.
+6. Output divalidasi (`scope` harus `on_topic`/`off_topic`; untuk `on_topic`, `reply` wajib, maksimal 3 saran, ±120 kata, tanpa istilah medis terlarang). Bila gagal/timeout/key kosong, dipakai fallback.
+7. Pesan pengguna + balasan assistant disimpan dalam satu transaksi (`CreateExchange`). Jalur krisis tidak menyimpan pesan; audit memakai `safety_events` (hanya nama aturan) yang dicatat oleh `SafetyService.RecordKeyword`.
 
 ### 19.3 Data yang dikirim ke LLM
 
@@ -2210,13 +2243,15 @@ Tidak ada nama, email, catatan check-in, URL, nama situs, isi ketikan, atau data
 
 ### 19.4 Guardrail & validasi output
 
-Prompt sistem meminta bahasa Indonesia yang hangat, maksimal ±120 kata, tanpa diagnosis/nasihat medis/obat, hanya merujuk angka input, memakai bahasa asosiasi (bukan sebab-akibat), dan menyebut “masih belajar baseline” bila data < 7 hari. Model diminta membalas JSON murni.
+Prompt sistem meminta bahasa Indonesia yang hangat, maksimal ±120 kata, tanpa diagnosis/nasihat medis/obat, hanya merujuk angka input, memakai bahasa asosiasi (bukan sebab-akibat), dan menyebut “masih belajar baseline” bila data < 7 hari. Prompt chat juga memuat fakta singkat Mindscape, aturan cakupan, serta skema JSON dengan field `scope` (`on_topic`/`off_topic`); model diminta tidak menjawab pertanyaan di luar topik. Model diminta membalas JSON murni.
 
 Validasi server-side:
 
 | Aturan | Perilaku |
 |---|---|
 | JSON valid (boleh dibungkus code fence) | Selain JSON → fallback |
+| `scope` chat harus `on_topic`/`off_topic` (kosong dianggap `on_topic` untuk kompatibilitas) | Nilai lain → fallback |
+| Chat `scope="off_topic"` | Teks LLM dibuang, diganti balasan off-topic deterministik |
 | `insight`/`reply` tidak kosong | Kosong → fallback |
 | `saran` maksimal 3, `alasan` maksimal 5 | Kelebihan dipotong |
 | Panjang teks ±120 kata | Dipotong pada batas kata |
@@ -2228,7 +2263,7 @@ Validasi server-side:
 - Cache insight harian mengurangi panggilan LLM saat data belum berubah. Cache fallback **tidak** dianggap final bila LLM tersedia; request berikutnya mencoba LLM lagi.
 - Fallback insight memakai pesan insight utama F5 (template deterministik) dan menambahkan alasan dari angka. Fallback chat memakai pesan learning/tanpa data yang jujur, bukan angka karangan.
 - Bila `LLM_PROVIDER` bukan `gemini` atau `GEMINI_API_KEY` kosong, `NewGeminiClient` mengembalikan `nil`; tidak ada percobaan jaringan.
-- `LLM_TIMEOUT` default `8s`; client juga membatasi respons 1 MiB.
+- Model default `gemini-3.8-flash` (dapat diubah lewat `LLM_MODEL`); `LLM_TIMEOUT` default `8s`; client juga membatasi respons 1 MiB.
 - `COACH_RATE_LIMIT_PER_MIN` default `12`, dihitung per `user_id` (fallback ke IP hanya bila user tidak tersedia).
 
 ### 19.6 Safety
@@ -2244,7 +2279,7 @@ Kartu bantuan memuat Kemenkes 119 ext. 8, darurat 112, dan saran menghubungi ora
 
 ### 19.7 Bukti pengujian
 
-- `services/coach_service_test.go`: deteksi krisis, validasi/penolakan output, pemotongan kata/saran, fallback learning & tanpa data, `NewGeminiClient`, serta `GeminiClient` lewat server palsu (header key, path, tidak ada key di URL/body, error non-2xx).
+- `services/coach_service_test.go`: deteksi krisis, validasi/penolakan output, `scope` chat (`off_topic`, kompatibilitas scope kosong), klasifikasi pesan aplikasi/off-topic/on-topic, jawaban scope deterministik, pemotongan kata/saran, fallback learning & tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient`, serta `GeminiClient` lewat server palsu (header key, path, tidak ada key di URL/body, error non-2xx).
 - `tests/coach_integration_test.go`: insight fallback + cache, chat thread baru/lanjutan, krisis tanpa LLM, validasi input, thread asing, consent, 401/405.
 - Seluruh test Phase 0–7 tetap lulus setelah route/limiter coach ditambahkan.
 

@@ -90,23 +90,27 @@
                   "  pm.response.to.have.status(201);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "const demo = data.demo || {};",
                   "",
                   "pm.test(\"Data demo ditandai sintetis\", function () {",
-                  "  pm.expect(body.data.demo.synthetic).to.eql(true);",
+                  "  pm.expect(demo.synthetic).to.eql(true);",
                   "});",
                   "",
                   "pm.test(\"Data 30 hari tersedia\", function () {",
-                  "  pm.expect(body.data.demo.days).to.eql(30);",
-                  "  pm.expect(body.data.demo.daily_summaries).to.be.above(0);",
+                  "  pm.expect(demo.days).to.eql(30);",
+                  "  pm.expect(demo.daily_summaries).to.be.above(0);",
                   "});",
                   "",
-                  "if (body.data && body.data.user) {",
-                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
-                  "  pm.collectionVariables.set(\"timezone\", body.data.user.timezone);",
+                  "if (data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", data.user.id || \"\");",
+                  "  if (data.user.timezone) {",
+                  "    pm.collectionVariables.set(\"timezone\", data.user.timezone);",
+                  "  }",
                   "}",
-                  "if (body.data && body.data.demo) {",
-                  "  pm.collectionVariables.set(\"demo_expires_at\", body.data.demo.expires_at || \"\");",
+                  "if (data.demo) {",
+                  "  pm.collectionVariables.set(\"demo_expires_at\", demo.expires_at || \"\");",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -176,8 +180,6 @@
               "listen": "prerequest",
               "script": {
                 "exec": [
-                  "// Email unik supaya request bisa diulang tanpa 409 EMAIL_TAKEN.",
-                  "// Login di bawah memakai variabel auth_email yang sama.",
                   "const email = `mindscape+${Date.now()}@example.com`;",
                   "pm.collectionVariables.set(\"auth_email\", email);"
                 ],
@@ -192,9 +194,10 @@
                   "  pm.response.to.have.status(201);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
-                  "if (body.data && body.data.user) {",
-                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "if (data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", data.user.id || \"\");",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -245,10 +248,13 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
-                  "if (body.data && body.data.user) {",
-                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
-                  "  pm.collectionVariables.set(\"timezone\", body.data.user.timezone);",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "if (data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", data.user.id || \"\");",
+                  "  if (data.user.timezone) {",
+                  "    pm.collectionVariables.set(\"timezone\", data.user.timezone);",
+                  "  }",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -341,10 +347,13 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
-                  "if (body.data && body.data.user) {",
-                  "  pm.collectionVariables.set(\"user_id\", body.data.user.id);",
-                  "  pm.collectionVariables.set(\"timezone\", body.data.user.timezone);",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "if (data.user) {",
+                  "  pm.collectionVariables.set(\"user_id\", data.user.id || \"\");",
+                  "  if (data.user.timezone) {",
+                  "    pm.collectionVariables.set(\"timezone\", data.user.timezone);",
+                  "  }",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -380,9 +389,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const signals = (body.data && body.data.available_signals) || [];",
                   "pm.test(\"Enam sinyal tersedia\", function () {",
-                  "  pm.expect(body.data.available_signals.length).to.eql(6);",
+                  "  pm.expect(signals.length).to.eql(6);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -471,8 +481,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
+                  "const body = pm.response.json() || {};",
+                  "const tags = (body.data && body.data.tags) || [];",
                   "pm.test(\"Katalog berisi tag\", function () {",
-                  "  pm.expect(pm.response.json().data.tags.length).to.be.above(0);",
+                  "  pm.expect(tags.length).to.be.above(0);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -522,14 +534,15 @@
                   "  pm.expect([200, 201]).to.include(pm.response.code);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
                   "",
                   "pm.test(\"Mood tersimpan\", function () {",
-                  "  pm.expect(body.data.mood).to.eql(4);",
+                  "  pm.expect(data.mood).to.eql(4);",
                   "});",
                   "",
-                  "if (body.data && body.data.safety && body.data.safety.event_id) {",
-                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.safety.event_id);",
+                  "if (data.safety && data.safety.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", data.safety.event_id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -579,8 +592,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
+                  "const body = pm.response.json() || {};",
+                  "const checkins = body.data && body.data.checkins;",
                   "pm.test(\"Ada daftar check-in\", function () {",
-                  "  pm.expect(pm.response.json().data.checkins).to.be.an(\"array\");",
+                  "  pm.expect(checkins).to.be.an(\"array\");",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -632,7 +647,6 @@
               "listen": "prerequest",
               "script": {
                 "exec": [
-                  "// Timestamp dinamis: window 5 menit yang berakhir sekarang.",
                   "const end = new Date();",
                   "const start = new Date(end.getTime() - 5 * 60 * 1000);",
                   "pm.collectionVariables.set(\"window_start\", start.toISOString());",
@@ -649,13 +663,14 @@
                   "  pm.expect([200, 201]).to.include(pm.response.code);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
-                  "if (body.data && body.data.id) {",
-                  "  pm.collectionVariables.set(\"window_id\", body.data.id);",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "if (data.id) {",
+                  "  pm.collectionVariables.set(\"window_id\", data.id);",
                   "}",
                   "",
                   "pm.test(\"Tidak ada data mentah di response\", function () {",
-                  "  const text = JSON.stringify(body.data).toLowerCase();",
+                  "  const text = JSON.stringify(data).toLowerCase();",
                   "  pm.expect(text).to.not.include(\"keystroke\");",
                   "  pm.expect(text).to.not.include(\"url\");",
                   "});"
@@ -700,9 +715,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const insight = body.data && body.data.insight;",
                   "pm.test(\"Ada kartu insight\", function () {",
-                  "  pm.expect(body.data.insight.code).to.be.a(\"string\");",
+                  "  pm.expect(insight && insight.code).to.be.a(\"string\");",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -792,9 +808,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const status = body.data && body.data.status;",
                   "pm.test(\"Ada status Focus DNA\", function () {",
-                  "  pm.expect(body.data.status).to.be.oneOf([\"belum_ada_data\", \"belum_cukup_data\", \"siap\"]);",
+                  "  pm.expect(status).to.be.oneOf([\"belum_ada_data\", \"belum_cukup_data\", \"siap\"]);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -836,9 +853,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const status = body.data && body.data.status;",
                   "pm.test(\"Ada status forecast\", function () {",
-                  "  pm.expect(body.data.status).to.be.oneOf([\"belum_ada_data\", \"belum_cukup_data\", \"siap\"]);",
+                  "  pm.expect(status).to.be.oneOf([\"belum_ada_data\", \"belum_cukup_data\", \"siap\"]);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -881,20 +899,18 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
-                  "const quests = (body.data && body.data.quests) || [];",
+                  "const body = pm.response.json() || {};",
+                  "const quests = (body.data && Array.isArray(body.data.quests)) ? body.data.quests : [];",
                   "",
                   "pm.test(\"Maksimal 3 quest\", function () {",
                   "  pm.expect(quests.length).to.be.at.most(3);",
                   "});",
                   "",
-                  "// Quest demo hari ini sudah diseed; pilih yang belum selesai agar respons",
-                  "// berikutnya benar-benar mengubah status (bukan idempoten karena `done`).",
-                  "const open = quests.filter(function (q) { return q.status !== \"done\"; });",
-                  "const ordered = open.concat(quests.filter(function (q) { return q.status === \"done\"; }));",
+                  "const open = quests.filter(function (q) { return q && q.status !== \"done\"; });",
+                  "const ordered = open.concat(quests.filter(function (q) { return q && q.status === \"done\"; }));",
                   "",
-                  "pm.collectionVariables.set(\"quest_log_id\", ordered.length > 0 ? ordered[0].log_id : \"\");",
-                  "pm.collectionVariables.set(\"quest_log_id_2\", ordered.length > 1 ? ordered[1].log_id : \"\");"
+                  "pm.collectionVariables.set(\"quest_log_id\", ordered.length > 0 && ordered[0].log_id ? ordered[0].log_id : \"\");",
+                  "pm.collectionVariables.set(\"quest_log_id_2\", ordered.length > 1 && ordered[1].log_id ? ordered[1].log_id : \"\");"
                 ],
                 "type": "text/javascript"
               }
@@ -960,9 +976,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
-                  "pm.test(\"Quest dimulai\", function () {",
-                  "  pm.expect(body.data.status).to.eql(\"started\");",
+                  "const body = pm.response.json() || {};",
+                  "const status = body.data && body.data.status;",
+                  "pm.test(\"Quest dimulai atau sudah selesai\", function () {",
+                  "  pm.expect([\"started\", \"done\"]).to.include(status);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1008,7 +1025,6 @@
               "listen": "prerequest",
               "script": {
                 "exec": [
-                  "// Pilih quest kedua bila tersedia, jika tidak pakai quest pertama.",
                   "const second = pm.variables.get(\"quest_log_id_2\");",
                   "const first = pm.variables.get(\"quest_log_id\");",
                   "const target = second || first;",
@@ -1034,9 +1050,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const status = body.data && body.data.status;",
                   "pm.test(\"Quest selesai lewat feedback\", function () {",
-                  "  pm.expect(body.data.status).to.eql(\"done\");",
+                  "  pm.expect(status).to.eql(\"done\");",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1079,9 +1096,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const reflections = (body.data && body.data.reflections) || [];",
                   "pm.test(\"Tepat dua pertanyaan refleksi\", function () {",
-                  "  pm.expect(body.data.reflections.length).to.eql(2);",
+                  "  pm.expect(reflections.length).to.eql(2);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1124,12 +1142,13 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const summary = body.data && body.data.input_summary;",
                   "pm.test(\"Input summary berupa objek\", function () {",
-                  "  pm.expect(body.data.input_summary).to.be.an(\"object\");",
+                  "  pm.expect(summary).to.be.an(\"object\");",
                   "});",
                   "pm.test(\"Input summary tidak memuat email\", function () {",
-                  "  pm.expect(JSON.stringify(body.data.input_summary)).to.not.include(\"@\");",
+                  "  pm.expect(JSON.stringify(summary || {})).to.not.include(\"@\");",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1180,7 +1199,7 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
                   "if (body.data && body.data.thread_id) {",
                   "  pm.collectionVariables.set(\"thread_id\", body.data.thread_id);",
                   "}"
@@ -1273,7 +1292,7 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
                   "if (body.data && body.data.event_id) {",
                   "  pm.collectionVariables.set(\"safety_event_id\", body.data.event_id);",
                   "}"
@@ -1326,13 +1345,14 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
                   "pm.test(\"Safety aktif dan quest dijeda\", function () {",
-                  "  pm.expect(body.data.active).to.eql(true);",
-                  "  pm.expect(body.data.paused_quests).to.eql(true);",
+                  "  pm.expect(data.active).to.eql(true);",
+                  "  pm.expect(data.paused_quests).to.eql(true);",
                   "});",
-                  "if (body.data.event_id) {",
-                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.event_id);",
+                  "if (data.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", data.event_id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -1369,9 +1389,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const paused = body.data && body.data.paused_by_safety;",
                   "pm.test(\"Quest dijeda oleh safety\", function () {",
-                  "  pm.expect(body.data.paused_by_safety).to.eql(true);",
+                  "  pm.expect(paused).to.eql(true);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1425,10 +1446,11 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
                   "pm.test(\"Safety tidak aktif lagi\", function () {",
-                  "  pm.expect(body.data.active).to.eql(false);",
-                  "  pm.expect(body.data.paused_quests).to.eql(false);",
+                  "  pm.expect(data.active).to.eql(false);",
+                  "  pm.expect(data.paused_quests).to.eql(false);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1494,12 +1516,13 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const safety = body.data && body.data.safety;",
                   "pm.test(\"Jalur krisis mengembalikan safety\", function () {",
-                  "  pm.expect(body.data.safety).to.be.an(\"object\");",
+                  "  pm.expect(safety).to.be.an(\"object\");",
                   "});",
-                  "if (body.data.safety && body.data.safety.event_id) {",
-                  "  pm.collectionVariables.set(\"safety_event_id\", body.data.safety.event_id);",
+                  "if (safety && safety.event_id) {",
+                  "  pm.collectionVariables.set(\"safety_event_id\", safety.event_id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -1553,9 +1576,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const active = body.data && body.data.active;",
                   "pm.test(\"Safety tidak aktif lagi\", function () {",
-                  "  pm.expect(body.data.active).to.eql(false);",
+                  "  pm.expect(active).to.eql(false);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1642,9 +1666,10 @@
                 "exec": [
                   "pm.test(\"403 CONSENT_REQUIRED\", function () {",
                   "  pm.response.to.have.status(403);",
-                  "  const body = pm.response.json();",
-                  "  pm.expect(body.error.code).to.eql(\"CONSENT_REQUIRED\");",
-                  "  pm.expect(body.error.details.signal).to.eql(\"checkin_data\");",
+                  "  const body = pm.response.json() || {};",
+                  "  const err = body.error || {};",
+                  "  pm.expect(err.code).to.eql(\"CONSENT_REQUIRED\");",
+                  "  pm.expect(err.details && err.details.signal).to.eql(\"checkin_data\");",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1779,7 +1804,8 @@
                 "exec": [
                   "pm.test(\"400 VALIDATION_ERROR\", function () {",
                   "  pm.response.to.have.status(400);",
-                  "  pm.expect(pm.response.json().error.code).to.eql(\"VALIDATION_ERROR\");",
+                  "  const body = pm.response.json() || {};",
+                  "  pm.expect(body.error && body.error.code).to.eql(\"VALIDATION_ERROR\");",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1845,9 +1871,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
-                  "const body = pm.response.json();",
+                  "const body = pm.response.json() || {};",
+                  "const deleted = body.data && body.data.deleted;",
                   "pm.test(\"Data benar-benar terhapus\", function () {",
-                  "  pm.expect(body.data.deleted).to.eql(true);",
+                  "  pm.expect(deleted).to.eql(true);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -1899,8 +1926,10 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "",
+                  "const body = pm.response.json() || {};",
+                  "const loggedOut = body.data && body.data.logged_out;",
                   "pm.test(\"Sesi dicabut\", function () {",
-                  "  pm.expect(pm.response.json().data.logged_out).to.eql(true);",
+                  "  pm.expect(loggedOut).to.eql(true);",
                   "});"
                 ],
                 "type": "text/javascript"

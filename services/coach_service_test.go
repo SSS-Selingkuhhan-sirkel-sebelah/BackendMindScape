@@ -236,3 +236,105 @@ func TestGeminiClientGenerateErrors(t *testing.T) {
 		t.Fatal("API key kosong harus menghasilkan error")
 	}
 }
+
+func TestNewGeminiClientDefaultModel(t *testing.T) {
+	client := NewGeminiClient(&config.Config{LLMProvider: "gemini", LLMAPIKey: "secret"})
+	if client == nil {
+		t.Fatal("client gemini seharusnya terbentuk")
+	}
+	if client.Model() != "gemini-3.8-flash" {
+		t.Fatalf("model default = %q, want gemini-3.8-flash", client.Model())
+	}
+}
+
+func TestClassifyCoachMessageScope(t *testing.T) {
+	cases := []struct {
+		text string
+		want coachIntent
+	}{
+		{"Apa tujuan aplikasi ini dibuat?", coachIntentAppInfo},
+		{"Kenapa aplikasi ini dibuat?", coachIntentAppInfo},
+		{"Apa itu Mindscape?", coachIntentAppInfo},
+		{"Apakah data saya aman?", coachIntentAppInfo},
+		{"Fitur apa saja di aplikasi ini?", coachIntentAppInfo},
+		{"Kamu siapa?", coachIntentAppInfo},
+		{"Kapan Indonesia merdeka?", coachIntentOffTopic},
+		{"Siapa presiden Indonesia?", coachIntentOffTopic},
+		{"Apa ibu kota Indonesia?", coachIntentOffTopic},
+		{"Berapa 2 + 2?", coachIntentOffTopic},
+		{"Resep rendang dong", coachIntentOffTopic},
+		{"Terjemahkan selamat pagi ke bahasa Inggris", coachIntentOffTopic},
+		{"Kapan kamu lahir?", coachIntentOffTopic},
+		{"Aku merasa fokusku menurun akhir-akhir ini.", coachIntentOnTopic},
+		{"Langkah kecil apa yang bisa aku coba?", coachIntentOnTopic},
+		{"Aku capek belajar matematika dan sulit fokus.", coachIntentOnTopic},
+		{"Aku stres memikirkan berita hari ini.", coachIntentOnTopic},
+		{"Apa itu burnout?", coachIntentOnTopic},
+		{"Apa tujuan hidupku?", coachIntentOnTopic},
+		{"Aku sedih dan tidak bisa tidur.", coachIntentOnTopic},
+		{"Aku nyaman pakai aplikasi ini.", coachIntentOnTopic},
+		{"Aku menghargai aplikasi ini.", coachIntentOnTopic},
+		{"Beberapa hal membuat fokusku sulit.", coachIntentOnTopic},
+		{"", coachIntentOnTopic},
+	}
+	for _, tc := range cases {
+		if got := classifyCoachMessage(tc.text); got != tc.want {
+			t.Fatalf("classifyCoachMessage(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestBuildCoachScopeResponse(t *testing.T) {
+	appReply, appSaran := buildCoachScopeResponse(coachIntentAppInfo)
+	if !strings.Contains(appReply, "Mindscape") || !strings.Contains(appReply, "bukan alat diagnosis") {
+		t.Fatalf("jawaban app_info tidak akurat: %s", appReply)
+	}
+	if len(appSaran) == 0 || len(appSaran) > 3 {
+		t.Fatalf("saran app_info tidak valid: %v", appSaran)
+	}
+
+	offReply, offSaran := buildCoachScopeResponse(coachIntentOffTopic)
+	if !strings.Contains(offReply, "di luar cakupan") {
+		t.Fatalf("jawaban off_topic tidak mengalihkan dengan jelas: %s", offReply)
+	}
+	if strings.Contains(offReply, "1945") || strings.Contains(offReply, "17 Agustus") {
+		t.Fatalf("jawaban off_topic tidak boleh menjawab fakta di luar cakupan: %s", offReply)
+	}
+	if len(offSaran) == 0 || len(offSaran) > 3 {
+		t.Fatalf("saran off_topic tidak valid: %v", offSaran)
+	}
+}
+
+func TestParseCoachChatScope(t *testing.T) {
+	parsed, ok := parseCoachChat(`{"scope":"off_topic","reply":"","saran":[]}`)
+	if !ok || parsed.Scope != coachScopeOffTopic || parsed.Reply != "" || len(parsed.Saran) != 0 {
+		t.Fatalf("off_topic harus diterima tanpa reply: %+v (ok=%v)", parsed, ok)
+	}
+
+	parsed, ok = parseCoachChat(`{"scope":"ON_TOPIC","reply":"Coba jeda 5 menit.","saran":["Tarik napas."]}`)
+	if !ok || parsed.Scope != coachScopeOnTopic || parsed.Reply != "Coba jeda 5 menit." {
+		t.Fatalf("on_topic valid ditolak: %+v (ok=%v)", parsed, ok)
+	}
+
+	// Balasan lama tanpa scope tetap dianggap on_topic.
+	parsed, ok = parseCoachChat(`{"reply":"Halo.","saran":[]}`)
+	if !ok || parsed.Scope != coachScopeOnTopic {
+		t.Fatalf("scope kosong harus default on_topic: %+v (ok=%v)", parsed, ok)
+	}
+
+	if _, ok := parseCoachChat(`{"scope":"rahasia","reply":"Halo.","saran":[]}`); ok {
+		t.Fatal("scope tidak dikenal harus ditolak")
+	}
+	if _, ok := parseCoachChat(`{"scope":"off_topic","reply":"","saran":[]`); ok {
+		t.Fatal("JSON rusak harus ditolak")
+	}
+}
+
+func TestBuildCoachChatPromptRequiresScope(t *testing.T) {
+	prompt := buildCoachChatPrompt([]byte(`{"date":"2026-12-15"}`), nil, "Kapan Indonesia merdeka?")
+	for _, want := range []string{`"scope"`, "off_topic", "Jangan menjawab pertanyaan di luar topik"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt chat tidak memuat %q: %s", want, prompt)
+		}
+	}
+}

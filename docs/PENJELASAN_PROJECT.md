@@ -896,7 +896,8 @@ AI Coach memanggil Gemini. Tetapi kalau:
 - output tidak lolos validasi,
 
 maka Coach mengembalikan **template deterministik** dengan
-`fallback_used=true`.
+`fallback_used=true`. Pertanyaan tentang Mindscape atau di luar topik memakai
+jawaban scope deterministik yang tidak membutuhkan LLM.
 
 Artinya demo tidak pernah "kosong" hanya karena internet atau API key bermasalah.
 
@@ -1576,6 +1577,13 @@ POST /api/v1/coach/chat
 - Riwayat maksimal 6 pesan.
 - Thread hanya bisa dilanjutkan pemiliknya.
 - Rate limit per user.
+- Ada **gerbang scope** deterministik sebelum LLM. Pertanyaan tentang tujuan,
+  fitur, atau privasi Mindscape dijawab dengan fakta Mindscape; pertanyaan umum
+  di luar topik (misalnya “kapan Indonesia merdeka?”) ditolak dengan sopan dan
+  dialihkan ke refleksi wellbeing. Keduanya tidak memanggil LLM. Untuk pesan
+  lain, LLM diminta mengisi `scope: "on_topic"|"off_topic"`; bila menandai
+  `off_topic`, teks LLM diganti balasan deterministik yang sama.
+- Model default Gemini: `gemini-3.8-flash` (diatur lewat `LLM_MODEL`).
 
 #### Apa yang dikirim ke LLM?
 
@@ -1634,11 +1642,14 @@ Kalau LLM tidak tersedia, template deterministik membuat:
 - 1–3 saran,
 - alasan.
 
+Pertanyaan tentang aplikasi atau di luar topik tetap dijawab oleh gerbang scope
+deterministik, bukan template wellbeing, sehingga tidak ada jawaban mengarang.
 Hasilnya tetap bisa didemokan.
 
 #### File utama
 
 - `services/coach_service.go`
+- `services/coach_scope.go`
 - `services/llm_client.go`
 - `services/safety_keywords.go`
 - `repositories/coach_repository.go`
@@ -2458,7 +2469,7 @@ JWT_SECRET=minimal-32-karakter-acak
 # Opsional
 GEMINI_API_KEY=...
 LLM_PROVIDER=gemini
-LLM_MODEL=gemini-2.0-flash
+LLM_MODEL=gemini-3.8-flash
 DEMO_TTL=24h
 ```
 

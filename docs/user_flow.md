@@ -668,7 +668,12 @@ Content-Type: application/json
 - Pesan maksimal 1000 karakter; riwayat yang dikirim ke LLM maksimal 6 pesan terakhir.
 - Thread hanya bisa dilanjutkan pemiliknya (`404` untuk user lain).
 - Rate limit **per user** default 12 pesan/menit.
-- Bila LLM gagal/timeout/output invalid, response tetap `200` dengan `fallback_used=true`.
+- Ada **gerbang scope** deterministik sebelum LLM:
+  - Pertanyaan tentang Mindscape (mis. “apa tujuan aplikasi ini dibuat?”, “apa itu Mindscape?”, “apakah data saya aman?”) dijawab dengan fakta akurat tentang tujuan, fitur, batas, dan privasi Mindscape. LLM tidak dipanggil, `fallback_used=true`.
+  - Pertanyaan umum di luar cakupan (mis. “kapan Indonesia merdeka?”, “siapa presiden Indonesia?”, resep, terjemahan, matematika) ditolak dengan sopan dan dialihkan ke topik refleksi wellbeing. LLM tidak dipanggil dan tidak ada fakta umum yang dikarang.
+  - Untuk pesan lain, LLM diminta mengisi `scope: "on_topic"|"off_topic"`. Bila LLM menandai `off_topic`, teks LLM dibuang dan diganti penolakan deterministik yang sama.
+- Bila LLM gagal/timeout/output invalid, response tetap `200` dengan `fallback_used=true`; pesan yang sudah dikenali sebagai pertanyaan aplikasi/off-topic tetap memakai jawaban scope deterministik, bukan template wellbeing.
+- Model default Gemini: `gemini-3.8-flash` (diatur lewat `LLM_MODEL`). Bila `GEMINI_API_KEY` kosong, provider bukan Gemini, atau API gagal, Coach tetap menjawab dengan template deterministik.
 
 ### 10.3 Jalur krisis
 
@@ -706,7 +711,8 @@ sequenceDiagram
 - LLM tidak dikonfigurasi;
 - timeout/error API;
 - output tidak lolos validasi;
-- atau jalur krisis.
+- jalur krisis;
+- atau pertanyaan scope aplikasi/off-topic yang jawabannya disiapkan deterministik.
 
 UI tetap menampilkan insight/balasan dan saran. Jangan menampilkan pesan
 “AI gagal” yang membuat fitur terlihat rusak.
