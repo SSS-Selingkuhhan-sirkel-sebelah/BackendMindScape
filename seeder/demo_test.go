@@ -2,6 +2,7 @@ package seeder
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -128,6 +129,61 @@ func TestBuildDemoData(t *testing.T) {
 	for _, want := range []string{"stres_tinggi", "kurang_tidur", "fokus_drop", "risiko_burnout_naik"} {
 		if !conditions[want] {
 			t.Errorf("kondisi %q tidak muncul di data demo", want)
+		}
+	}
+
+	// Data activity harus konsisten: agregat per jam = jumlah detik aktif sesi.
+	if len(data.activity) == 0 {
+		t.Fatal("sesi aktivitas demo kosong")
+	}
+	if len(data.hourly) == 0 {
+		t.Fatal("agregat aktivitas per jam kosong")
+	}
+	if data.stats.ActivitySessions != len(data.activity) || data.stats.ActivityHourly != len(data.hourly) {
+		t.Fatalf("stats activity tidak sinkron: %+v", data.stats)
+	}
+
+	sessionSeconds := map[string]int32{}
+	for _, session := range data.activity {
+		if session.ActiveSeconds <= 0 {
+			t.Fatalf("sesi %s punya active_seconds %d", session.ID, session.ActiveSeconds)
+		}
+		if session.EndedAt == nil {
+			t.Fatalf("sesi demo %s harus sudah ditutup", session.ID)
+		}
+		if session.TabSwitchCount < 0 {
+			t.Fatalf("sesi %s tab_switch_count negatif", session.ID)
+		}
+		if session.EndedAt.Before(session.StartedAt) {
+			t.Fatalf("sesi %s berakhir sebelum mulai", session.ID)
+		}
+		sessionSeconds[session.SessionDate.Format("2006-01-02")] += session.ActiveSeconds
+	}
+
+	hourlySeconds := map[string]int32{}
+	seenHour := map[string]bool{}
+	for _, row := range data.hourly {
+		if row.Hour < 0 || row.Hour > 23 {
+			t.Fatalf("hourly hour = %d", row.Hour)
+		}
+		if row.ActiveSeconds < 0 || row.TabSwitchCount < 0 {
+			t.Fatalf("hourly nilai negatif: %+v", row)
+		}
+		key := row.ActivityDate.Format("2006-01-02") + "#" + strconv.Itoa(int(row.Hour))
+		if seenHour[key] {
+			t.Fatalf("baris hourly duplikat: %s (akan melanggar primary key)", key)
+		}
+		seenHour[key] = true
+		hourlySeconds[row.ActivityDate.Format("2006-01-02")] += row.ActiveSeconds
+	}
+	for date, seconds := range sessionSeconds {
+		if hourlySeconds[date] != seconds {
+			t.Fatalf("tanggal %s: agregat jam %d detik != sesi %d detik", date, hourlySeconds[date], seconds)
+		}
+	}
+	for date := range hourlySeconds {
+		if _, ok := sessionSeconds[date]; !ok {
+			t.Fatalf("agregat tanggal %s tidak punya sesi", date)
 		}
 	}
 

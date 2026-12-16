@@ -34,6 +34,7 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	privacyRepo := repositories.NewPrivacyRepository(db)
 	forecastRepo := repositories.NewForecastRepository(db)
 	questRepo := repositories.NewQuestRepository(db)
+	activityRepo := repositories.NewActivityRepository(db)
 
 	authService := services.NewAuthService(db, cfg, userRepo, sessionRepo, consentRepo)
 	consentService := services.NewConsentService(consentRepo)
@@ -49,6 +50,8 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	forecastService := services.NewForecastService(forecastRepo, consentRepo)
 	questService := services.NewQuestService(questRepo, consentRepo, analysisService, safetyService)
 	weeklyService := services.NewWeeklyService(analysisRepo, questRepo, consentRepo)
+	activityService := services.NewActivityService(activityRepo,
+		cfg.ActivityDailyTargetMinutes, cfg.ActivityHeartbeatTimeout, cfg.ActivityResumeWindow)
 
 	authHandler := handlers.NewAuthHandler(authService, cfg)
 	consentHandler := handlers.NewConsentHandler(consentService)
@@ -63,6 +66,7 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	forecastHandler := handlers.NewForecastHandler(forecastService)
 	questHandler := handlers.NewQuestHandler(questService)
 	weeklyHandler := handlers.NewWeeklyHandler(weeklyService)
+	activityHandler := handlers.NewActivityHandler(activityService)
 
 	// ----- Public -----
 	app.Get("/healthz", handlers.Health())
@@ -155,6 +159,15 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	// Laporan mingguan (F12/X7) dihitung dari agregat, tanpa LLM.
 	api.Get("/reflection/weekly", requireAuth, requireTypingConsent, weeklyHandler.Get)
 
+	// Pelacakan waktu aktif web. Hanya durasi agregat dan jumlah pindah tab;
+	// tidak ada keystroke/URL. Consent `tab_activity` dijaga middleware karena
+	// inti fitur ini adalah durasi + perpindahan tab.
+	api.Post("/activity/sessions/start", requireAuth, requireTabConsent, activityHandler.Start)
+	api.Post("/activity/sessions/heartbeat", requireAuth, requireTabConsent, activityHandler.Heartbeat)
+	api.Post("/activity/sessions/stop", requireAuth, requireTabConsent, activityHandler.Stop)
+	api.Get("/activity/today", requireAuth, requireTabConsent, activityHandler.Today)
+	api.Get("/activity/rhythm", requireAuth, requireTabConsent, activityHandler.Rhythm)
+
 	// AI Coach hanya menerima ringkasan angka. Consent `coach_llm` wajib dan
 	// `typing_dynamics` tetap diperlukan karena ringkasan berasal dari sinyal itu.
 	requireCoachConsent := middlewares.RequireConsent(consentRepo, users.ConsentSignalCoachLLM)
@@ -186,28 +199,33 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 
 	// ----- Fallback 404/405 dengan envelope JSON -----
 	knownPaths := map[string]bool{
-		"/api/v1/auth/register":      true,
-		"/api/v1/auth/login":         true,
-		"/api/v1/auth/refresh":       true,
-		"/api/v1/auth/logout":        true,
-		"/api/v1/demo/start":         true,
-		"/api/v1/me":                 true,
-		"/api/v1/me/data":            true,
-		"/api/v1/consents":           true,
-		"/api/v1/checkins":           true,
-		"/api/v1/activity-tags":      true,
-		"/api/v1/windows":            true,
-		"/api/v1/insights/recompute": true,
-		"/api/v1/insights/today":     true,
-		"/api/v1/focus-dna":          true,
-		"/api/v1/forecast":           true,
-		"/api/v1/quests/today":       true,
-		"/api/v1/feedback":           true,
-		"/api/v1/reflection/weekly":  true,
-		"/api/v1/coach/insight":      true,
-		"/api/v1/coach/chat":         true,
-		"/api/v1/safety/status":      true,
-		"/api/v1/safety/help":        true,
+		"/api/v1/auth/register":               true,
+		"/api/v1/auth/login":                  true,
+		"/api/v1/auth/refresh":                true,
+		"/api/v1/auth/logout":                 true,
+		"/api/v1/demo/start":                  true,
+		"/api/v1/me":                          true,
+		"/api/v1/me/data":                     true,
+		"/api/v1/consents":                    true,
+		"/api/v1/checkins":                    true,
+		"/api/v1/activity-tags":               true,
+		"/api/v1/windows":                     true,
+		"/api/v1/insights/recompute":          true,
+		"/api/v1/insights/today":              true,
+		"/api/v1/focus-dna":                   true,
+		"/api/v1/forecast":                    true,
+		"/api/v1/quests/today":                true,
+		"/api/v1/feedback":                    true,
+		"/api/v1/reflection/weekly":           true,
+		"/api/v1/coach/insight":               true,
+		"/api/v1/coach/chat":                  true,
+		"/api/v1/safety/status":               true,
+		"/api/v1/safety/help":                 true,
+		"/api/v1/activity/sessions/start":     true,
+		"/api/v1/activity/sessions/heartbeat": true,
+		"/api/v1/activity/sessions/stop":      true,
+		"/api/v1/activity/today":              true,
+		"/api/v1/activity/rhythm":             true,
 	}
 	// Path dinamis (mis. acknowledge event) tidak bisa didaftarkan persis;
 	// prefix dipakai agar metode yang salah tetap menghasilkan 405.

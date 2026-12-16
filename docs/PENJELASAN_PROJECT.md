@@ -18,7 +18,7 @@
 4. Peta folder: setiap folder punya "pekerjaan"
 5. Konsep yang muncul berulang kali (envelope, auth, consent, timezone, transaksi, idempotency, rate limit, demo, masking, fallback)
 6. Database dalam bahasa manusia
-7. Fitur demi fitur (F1–F14, X7)
+7. Fitur demi fitur (F1–F15, X7)
 8. Bagaimana semua fitur tersambung
 9. Keputusan algoritma dan alasannya
 10. Keamanan dan privasi: apa yang disimpan, apa yang tidak
@@ -940,6 +940,8 @@ Database ikut menjaga aturan, bukan hanya kode Go.
 | `activity_tags` | katalog tag check-in (global) |
 | `checkins` | check-in harian |
 | `checkin_tags` | pivot check-in ↔ tag |
+| `activity_sessions` | satu baris per rentang buka web (mulai, heartbeat terakhir, selesai, pindah tab) |
+| `activity_hourly` | agregat detik aktif + pindah tab per tanggal lokal + jam |
 
 `feature_windows` adalah contoh paling jelas dari prinsip privasi. Kolomnya
 hanya:
@@ -955,6 +957,11 @@ hanya:
 
 Tidak ada `keystrokes`, `url`, `site_name`, atau `content`. Memang tidak ada
 kolomnya, jadi walaupun kode mencoba menyimpan, database akan menolak.
+
+Prinsip yang sama berlaku untuk `activity_sessions` dan `activity_hourly`.
+Kolomnya hanya timestamp, `active_seconds`, `tab_switch_count`, dan
+`end_reason`. Tidak ada kolom untuk URL, judul halaman, nama situs, atau isi
+ketikan — jadi aktivitas web bisa diukur tanpa merekam apa yang dibuka.
 
 ### 6.3 Keluarga hasil analisis
 
@@ -1069,6 +1076,7 @@ Sekarang kita masuk ke bagian utama. Untuk setiap fitur, kita jawab empat hal:
 | F12/X7 | Laporan mingguan | `/reflection/weekly` |
 | F13 | Pusat privasi | `/me/data` |
 | F14 | Penjelas "Kenapa?" | bagian dari `/insights/today` |
+| F15 | Activity tracking (waktu aktif, jam produktif, jam rawan) | `/activity/sessions/*`, `/activity/today`, `/activity/rhythm` |
 
 ---
 
@@ -2191,7 +2199,123 @@ Ini bukan LLM. Ini data tersimpan yang dipetakan ke response.
 
 ---
 
-### 7.15 Fitur add-on yang skemanya sudah ada
+### 7.15 F15 — Activity tracking: waktu aktif, jam produktif, jam rawan
+
+#### Masalah
+
+Tiga pertanyaan ini sering tercampur, padahal jawabannya berbeda:
+
+1. **Berapa lama saya aktif hari ini?** → ini soal *durasi*.
+2. **Jam berapa saya paling produktif?** → ini soal *waktu dalam sehari*.
+3. **Jam berapa saya paling sering terganggu?** → ini soal *rasio gangguan*.
+
+Menjawab "jam produktif" dengan angka durasi adalah kesalahan logika yang
+paling umum. Karena itu backend memisahkan dua endpoint: `GET /activity/today`
+untuk durasi, `GET /activity/rhythm` untuk pola per jam.
+
+#### Cara kerja
+
+**Siklus hidup sesi.** Frontend memanggil `start` saat halaman dibuka,
+`heartbeat` tiap 30–60 detik selama tab terlihat, dan `stop` saat tab ditutup.
+Server yang memegang waktu: klien tidak pernah mengirim `started_at` atau
+`ended_at`, hanya `session_id` dan `tab_switch_delta`.
+
+Empat aturan yang membuat angka tetap jujur:
+
+- **Jeda tidak dihitung.** Jarak antar-heartbeat di-cap ke
+  `ACTIVITY_HEARTBEAT_TIMEOUT` (default 3 menit). Tab yang ditinggal dalam
+  keadaan terbuka tidak menambah waktu aktif tanpa batas.
+- **Hari yang sama → lanjut.** `start` lagi dalam 10 menit terakhir
+  mengembalikan sesi yang sama (`resumed: true`), jadi refresh halaman tidak
+  memecah sesi.
+- **Hari berbeda → sesi baru.** Data kemarin tidak pernah digabung ke hari ini.
+- **Lintas tengah malam → dipecah.** Sesi 23:40–00:20 menjadi 20 menit di
+  tanggal kemarin jam 23 dan 20 menit di hari ini jam 0.
+
+**Dua tabel, dua peran.**
+
+| Tabel | Isi | Kenapa dipisah |
+|---|---|---|
+| `activity_sessions` | satu baris per rentang buka web | untuk menghitung rekor sesi tanpa gangguan dan audit |
+| `activity_hourly` | agregat `active_seconds` + `tab_switch_count` per tanggal lokal + jam | agar peta ritme tidak perlu memindai sesi mentah tiap request |
+
+`activity_hourly` di-upsert secara atomik (`ON CONFLICT ... active_seconds +
+excluded.active_seconds`), bukan ditimpa. Semua penulisan terjadi dalam satu
+transaksi bersama pembaruan sesi, sehingga tidak ada agregat "setengah jadi".
+
+**Skor per jam (0–100).**
+
+| Komponen | Bobot | Cara hitung |
+|---|---|---|
+| Durasi aktif | 40 | `40 × min(1, rata-rata menit aktif / 45)` |
+| Stabilitas tab | 30 | `clamp(30 − 5 × (pindah tab per hari aktif − 1), 0, 30)` |
+| Penyelesaian | 20 | `min(20, 10 × event selesai per hari aktif)` |
+| Konsistensi | 10 | `10 × min(1, hari aktif di jam itu / 7)` |
+
+Event penyelesaian berasal dari sesi Focus Room yang berakhir `completed` dan
+tugas berstatus `done`. Tidak ada jam yang di-hardcode: "jam produktif" adalah
+jam dengan skor tertinggi pada data pengguna sendiri.
+
+**Zona.**
+
+| Skor | Zona |
+|---|---|
+| 75–100 | `produktif` |
+| 45–74 | `stabil` |
+| 1–44 | `lesu` |
+| 0 / tanpa data | `istirahat` |
+
+**Window.**
+
+- `productive_window` — 2–3 jam berurutan dengan rata-rata skor tertinggi.
+- `distraction_window` — `argmax(tab_switch / menit_aktif)` dengan syarat
+  minimal 10 menit aktif dan ≥ 2 pindah tab, agar satu kali pindah tab pada
+  sesi 30 detik tidak langsung dilabeli "rawan".
+- `peak_hour` — satu jam terbaik.
+- `longest_undistracted_session` — sesi tanpa pindah tab terlama (rekor 30
+  hari), memakai `active_seconds` bukan durasi kalender.
+
+**Kejujuran data.** Di bawah 7 hari data, status adalah `mengumpulkan_data`
+dengan `provisional: true` dan `days_needed` > 0. Window tetap dikirim supaya
+UI bisa menampilkan grafik, tetapi ditandai sementara — backend tidak
+menyajikannya sebagai fakta.
+
+#### Endpoint & file
+
+- `POST /v1/activity/sessions/start` — buka atau lanjutkan sesi
+- `POST /v1/activity/sessions/heartbeat` — catat aktivitas + pindah tab
+- `POST /v1/activity/sessions/stop` — tutup sesi
+- `GET /v1/activity/today` — kartu "Waktu Aktif Hari Ini"
+- `GET /v1/activity/rhythm?days=7` — peta ritme, jam produktif, jam rawan
+
+File: `migrations/0003_activity_tracking.sql`, `models/activity/`,
+`repositories/activity_repository.go`, `services/activity_service.go`,
+`services/activity_rhythm.go`, `dto/activity.go`,
+`handlers/activity_handler.go`, `services/activity_rhythm_test.go`,
+`tests/activity_integration_test.go`.
+
+#### Sering disalahpahami
+
+> "Jam produktif bisa diambil dari durasi terlama."
+
+Tidak. Durasi panjang bisa terjadi justru saat banyak gangguan. Skor
+memisahkan durasi (40%) dari stabilitas (30%).
+
+> "Klien boleh mengirim `started_at` sendiri supaya lebih akurat."
+
+Tidak. Klien bisa saja salah jam atau sengaja memalsukan. Server memakai
+waktunya sendiri, dan parser ketat menolak field seperti `url`,
+`site_name`, `keystrokes`, `active_seconds`, atau `user_id` dengan
+`400 VALIDATION_ERROR`.
+
+> "Waktu aktif = waktu tab terbuka."
+
+Bukan. Tab yang ditinggal tidak mengirim heartbeat, jadi setelah batas timeout
+waktu tidak bertambah dan sesi dianggap berakhir.
+
+---
+
+### 7.16 Fitur add-on yang skemanya sudah ada
 
 Skema database sudah menyiapkan beberapa tabel add-on:
 
@@ -2278,6 +2402,7 @@ Penjelasan sederhana:
 | Forecast | wajib | — | — | — | dicek untuk tidur | — |
 | Quest | wajib | — | — | — | — | — |
 | Weekly | wajib | — | — | — | dicek untuk tidur/mood | — |
+| Activity tracking | — | wajib | — | — | — | — |
 | Coach insight | wajib | — | — | — | — | wajib |
 | Coach chat | wajib | — | — | — | — | wajib |
 | Safety | — | — | — | — | — | — |
@@ -2379,6 +2504,8 @@ Yang penting: **komposisinya dijelaskan** lewat `drivers`, bukan disembunyikan.
 - Quest log & bandit state.
 - Coach messages (tanpa PII di input summary).
 - Safety event (hanya nama aturan).
+- Sesi aktivitas web: timestamp mulai/selesai, detik aktif, jumlah pindah tab.
+- Agregat aktivitas per jam: detik aktif + jumlah pindah tab.
 
 ### 10.2 Yang tidak pernah disimpan
 
@@ -2948,6 +3075,11 @@ Base URL: `/api/v1`
 | `POST` | `/quests/:id/respond` | `typing_dynamics` |
 | `POST` | `/feedback` | `typing_dynamics` |
 | `GET` | `/reflection/weekly` | `typing_dynamics` |
+| `POST` | `/activity/sessions/start` | `tab_activity` |
+| `POST` | `/activity/sessions/heartbeat` | `tab_activity` |
+| `POST` | `/activity/sessions/stop` | `tab_activity` |
+| `GET` | `/activity/today` | `tab_activity` |
+| `GET` | `/activity/rhythm` | `tab_activity` |
 | `GET` | `/coach/insight` | `typing_dynamics`, `coach_llm` |
 | `POST` | `/coach/chat` | `typing_dynamics`, `coach_llm` |
 | `GET` | `/safety/status` | — |
@@ -2976,7 +3108,9 @@ Base URL: `/api/v1`
 | cara coach | `services/coach_service.go` |
 | cara safety | `services/safety_service.go` |
 | cara hapus data | `services/privacy_service.go` |
-| skema database | `migrations/0001_init.sql` |
+| cara sesi aktivitas dikelola | `services/activity_service.go` |
+| cara skor ritme & window dipilih | `services/activity_rhythm.go` |
+| skema database | `migrations/0001_init.sql` (activity: `migrations/0003_activity_tracking.sql`) |
 | data katalog | `migrations/0002_seed_reference.sql` |
 | data demo | `seeder/demo_data.go` |
 | contoh lengkap API | `docs/IMPLEMENTATION.md` |

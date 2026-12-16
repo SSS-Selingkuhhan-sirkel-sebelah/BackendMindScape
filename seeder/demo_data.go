@@ -6,8 +6,10 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+	"strconv"
 	"time"
 
+	"github.com/ehanz12/BackendMindScape/models/activity"
 	"github.com/ehanz12/BackendMindScape/models/checkins"
 	"github.com/ehanz12/BackendMindScape/models/focus"
 	"github.com/ehanz12/BackendMindScape/models/ml"
@@ -38,6 +40,8 @@ type DemoStats struct {
 	FocusClusters     int       `json:"focus_clusters"`
 	Forecasts         int       `json:"forecasts"`
 	QuestLogs         int       `json:"quest_logs"`
+	ActivitySessions  int       `json:"activity_sessions"`
+	ActivityHourly    int       `json:"activity_hourly"`
 	Consents          int       `json:"consents"`
 	BaselineReady     bool      `json:"baseline_ready"`
 	LatestStressScore float64   `json:"latest_stress_score"`
@@ -56,6 +60,8 @@ type demoData struct {
 	clusters   []ml.FocusCluster
 	forecasts  []ml.Forecast
 	questLogs  []quests.QuestLog
+	activity   []activity.Session
+	hourly     []activity.Hourly
 	stats      *DemoStats
 }
 
@@ -278,6 +284,7 @@ func buildDemoData(
 	data.clusters = buildFocusClusters(userID, data.windows, now)
 	data.forecasts = buildForecasts(userID, today, last.stress)
 	data.questLogs = buildQuestLogs(userID, days, questIDs)
+	data.activity, data.hourly = buildDemoActivity(userID, days, today, localNow, loc, rng)
 
 	episodes := []Episode{
 		{
@@ -325,6 +332,8 @@ func buildDemoData(
 		FocusClusters:     len(data.clusters),
 		Forecasts:         len(data.forecasts),
 		QuestLogs:         len(data.questLogs),
+		ActivitySessions:  len(data.activity),
+		ActivityHourly:    len(data.hourly),
 		Consents:          len(data.consents),
 		BaselineReady:     last.baselineOK,
 		LatestStressScore: round2(last.stress),
@@ -334,6 +343,138 @@ func buildDemoData(
 
 	return data, nil
 }
+
+// demoActivityBlock mendeskripsikan satu blok sesi aktivitas sintetis.
+type demoActivityBlock struct {
+	startHour int
+	startMin  int
+	minutes   int
+	tabSwitch int32
+}
+
+// demoActivityPattern adalah ritme sintetis yang konsisten dengan data demo:
+// pagi panjang dan stabil, sore pendek dan sering pindah tab. Dengan pola ini
+// "jam paling produktif" jatuh di pagi dan "jam rawan" di sore hari.
+var demoActivityPattern = []demoActivityBlock{
+	{startHour: 9, startMin: 0, minutes: 95, tabSwitch: 0},
+	{startHour: 11, startMin: 5, minutes: 50, tabSwitch: 1},
+	{startHour: 14, startMin: 0, minutes: 45, tabSwitch: 9},
+	{startHour: 16, startMin: 10, minutes: 35, tabSwitch: 7},
+}
+
+// buildDemoActivity membuat sesi aktivitas dan agregat per jam untuk data demo.
+// Sesi hari ini dipotong agar tidak melewati `now` (tidak ada timestamp masa depan).
+func buildDemoActivity(
+	userID uuid.UUID,
+	days []*demoDay,
+	today time.Time,
+	now time.Time,
+	loc *time.Location,
+	rng *rand.Rand,
+) ([]activity.Session, []activity.Hourly) {
+	sessions := make([]activity.Session, 0, len(days)*len(demoActivityPattern))
+	hourly := make([]activity.Hourly, 0, len(days)*6)
+	hourIndex := make(map[string]int)
+	addHourly := func(date time.Time, hour int, seconds int32, switches int32) {
+		if seconds <= 0 && switches <= 0 {
+			return
+		}
+		key := date.Format("2006-01-02") + "#" + strconv.Itoa(hour)
+		if idx, ok := hourIndex[key]; ok {
+			hourly[idx].ActiveSeconds += seconds
+			hourly[idx].TabSwitchCount += switches
+			return
+		}
+		hourIndex[key] = len(hourly)
+		hourly = append(hourly, activity.Hourly{
+			UserID:         userID,
+			ActivityDate:   date,
+			Hour:           int16(hour),
+			ActiveSeconds:  seconds,
+			TabSwitchCount: switches,
+			UpdatedAt:      now.UTC(),
+		})
+	}
+
+	for _, day := range days {
+		date := day.date
+		createdToday := false
+		addBlock := func(start time.Time, minutes int, tabSwitch int32) {
+			end := start.Add(time.Duration(minutes) * time.Minute)
+			if date.Equal(today) && end.After(now) {
+				end = now
+			}
+			if !end.After(start.Add(2 * time.Minute)) {
+				return
+			}
+			createdToday = true
+
+			activeSeconds := int32(end.Sub(start) / time.Second)
+			sessions = append(sessions, activity.Session{
+				ID:             uuid.New(),
+				UserID:         userID,
+				SessionDate:    date,
+				StartedAt:      start.UTC(),
+				LastSeenAt:     end.UTC(),
+				EndedAt:        timePtr(end.UTC()),
+				ActiveSeconds:  activeSeconds,
+				TabSwitchCount: tabSwitch,
+				EndReason:      endReasonPtr(activity.EndReasonTabClosed),
+				CreatedAt:      start.UTC(),
+				UpdatedAt:      end.UTC(),
+			})
+
+			// Pecah interval per jam lokal agar agregat konsisten dengan sesi.
+			cur := start
+			for cur.Before(end) {
+				hourStart := time.Date(cur.Year(), cur.Month(), cur.Day(), cur.Hour(), 0, 0, 0, loc)
+				next := hourStart.Add(time.Hour)
+				if next.After(end) {
+					next = end
+				}
+				seconds := int32(next.Sub(cur) / time.Second)
+				addHourly(date, cur.Hour(), seconds, 0)
+				cur = next
+			}
+			// Pindah tab diatribusikan ke jam mulai blok (cukup untuk demo,
+			// karena blok demo tidak melewati banyak jam).
+			addHourly(date, start.Hour(), 0, tabSwitch)
+		}
+
+		for _, block := range demoActivityPattern {
+			start := time.Date(date.Year(), date.Month(), date.Day(), block.startHour, block.startMin, 0, 0, loc)
+			// Variasi kecil agar data tidak terlihat kaku.
+			start = start.Add(time.Duration(rng.Intn(9)-4) * time.Minute)
+			minutes := block.minutes + rng.Intn(11) - 5
+			if minutes < 10 {
+				minutes = 10
+			}
+			tabSwitch := block.tabSwitch
+			if tabSwitch > 0 {
+				tabSwitch += int32(rng.Intn(3))
+			}
+			addBlock(start, minutes, tabSwitch)
+		}
+
+		// Hari ini bisa saja masih sangat pagi sehingga seluruh blok pola belum
+		// terjadi. Tambahkan satu sesi pendek sebelum `now` agar timer demo
+		// tidak kosong dan data tetap konsisten (tidak ada timestamp masa depan).
+		if date.Equal(today) && !createdToday {
+			start := now.Add(-35 * time.Minute)
+			dayStart := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, loc)
+			if start.Before(dayStart) {
+				start = dayStart.Add(time.Minute)
+			}
+			addBlock(start, 25, 0)
+		}
+	}
+
+	return sessions, hourly
+}
+
+func timePtr(t time.Time) *time.Time { return &t }
+
+func endReasonPtr(reason activity.EndReason) *activity.EndReason { return &reason }
 
 // stressLevel menghasilkan level stres 0..1 dengan episode yang disengaja.
 func stressLevel(day int, rng *rand.Rand) float64 {

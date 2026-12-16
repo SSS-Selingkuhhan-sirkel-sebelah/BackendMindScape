@@ -46,6 +46,8 @@ type DemoInfoResponse struct {
 	FocusClusters     int                   `json:"focus_clusters"`
 	Forecasts         int                   `json:"forecasts"`
 	QuestLogs         int                   `json:"quest_logs"`
+	ActivitySessions  int                   `json:"activity_sessions"`
+	ActivityHourly    int                   `json:"activity_hourly"`
 	Consents          int                   `json:"consents"`
 	BaselineReady     bool                  `json:"baseline_ready"`
 	LatestStressScore float64               `json:"latest_stress_score"`

@@ -60,6 +60,11 @@ type Config struct {
 	LLMAPIKey           string
 	LLMModel            string
 	LLMTimeout          time.Duration
+
+	// Pelacakan waktu aktif web (activity tracking).
+	ActivityDailyTargetMinutes int
+	ActivityHeartbeatTimeout   time.Duration
+	ActivityResumeWindow       time.Duration
 }
 
 // AppConfig adalah konfigurasi global yang di-load sekali saat startup.
@@ -114,6 +119,10 @@ func LoadEnv() error {
 		LLMAPIKey:   os.Getenv("GEMINI_API_KEY"),
 		LLMModel:    getEnvString("LLM_MODEL", "gemini-3.8-flash"),
 		LLMTimeout:  getEnvDuration("LLM_TIMEOUT", 8*time.Second),
+
+		ActivityDailyTargetMinutes: getEnvInt("ACTIVITY_DAILY_TARGET_MIN", 120),
+		ActivityHeartbeatTimeout:   getEnvDuration("ACTIVITY_HEARTBEAT_TIMEOUT", 3*time.Minute),
+		ActivityResumeWindow:       getEnvDuration("ACTIVITY_RESUME_WINDOW", 10*time.Minute),
 	}
 
 	if err := cfg.Validate(); err != nil {

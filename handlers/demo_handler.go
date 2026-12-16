@@ -54,6 +54,8 @@ func (h *DemoHandler) Start(c *fiber.Ctx) error {
 		FocusClusters:     result.Stats.FocusClusters,
 		Forecasts:         result.Stats.Forecasts,
 		QuestLogs:         result.Stats.QuestLogs,
+		ActivitySessions:  result.Stats.ActivitySessions,
+		ActivityHourly:    result.Stats.ActivityHourly,
 		Consents:          result.Stats.Consents,
 		BaselineReady:     result.Stats.BaselineReady,
 		LatestStressScore: result.Stats.LatestStressScore,

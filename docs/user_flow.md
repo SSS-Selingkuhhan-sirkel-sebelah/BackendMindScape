@@ -51,6 +51,8 @@ Prinsip yang berlaku di semua alur:
 | Hitung ulang analisis | `POST /insights/recompute` | `typing_dynamics`; sinyal lain dibaca di service |
 | Dashboard hari ini | `GET /insights/today` | `typing_dynamics`; `checkin_data`/tab/idle/scroll opsional untuk isi |
 | Focus DNA | `GET /focus-dna` | `typing_dynamics`; sinyal tab/idle/scroll opsional |
+| Waktu aktif hari ini | `POST /activity/sessions/start`, `POST /activity/sessions/heartbeat`, `POST /activity/sessions/stop`, `GET /activity/today` | `tab_activity` |
+| Peta ritme (jam produktif & rawan) | `GET /activity/rhythm` | `tab_activity` |
 | AI Coach insight | `GET /coach/insight` | `typing_dynamics` + `coach_llm` |
 | AI Coach chat | `POST /coach/chat` | `typing_dynamics` + `coach_llm` |
 | Safety screen | `GET /safety/status` | **tanpa consent** |
@@ -627,6 +629,77 @@ Catatan:
 - Fitur yang consent-nya dicabut di-mask sebelum standardisasi/K-Means.
 - Jadwal dihasilkan saat dibaca dan belum dipersist. Bila jam emas hari ini sudah lewat, jadwal disusun untuk besok.
 - Label “jam emas/lesu” adalah **urutan relatif jam milik user**, bukan norma populasi.
+
+---
+
+## 9A. Alur waktu aktif web (Activity Tracking)
+
+Fitur ini menjawab tiga pertanyaan yang berbeda dan **tidak boleh dicampur**:
+
+| Pertanyaan | Metrik | Endpoint |
+|---|---|---|
+| Berapa lama saya aktif hari ini? | durasi (`active_seconds`) | `GET /activity/today` |
+| Jam berapa saya paling produktif? | jam dalam sehari (`productive_window`) | `GET /activity/rhythm` |
+| Jam berapa saya paling sering terganggu? | rasio pindah tab (`distraction_window`) | `GET /activity/rhythm` |
+
+### 9A.1 Siklus hidup sesi
+
+```mermaid
+sequenceDiagram
+    participant FE as Frontend
+    participant BE as Backend
+    FE->>BE: POST /activity/sessions/start
+    BE-->>FE: session_id, resumed=false
+    loop tiap 30–60 detik selama tab terlihat
+        FE->>BE: POST /activity/sessions/heartbeat (tab_switch_delta)
+        BE-->>FE: active_seconds hari ini
+    end
+    FE->>BE: POST /activity/sessions/stop (saat tab ditutup)
+    BE-->>FE: running=false
+```
+
+Aturan yang perlu dipahami frontend:
+
+- **Server yang memegang waktu.** Frontend tidak mengirim `started_at`/`ended_at`; hanya `session_id` dan `tab_switch_delta`.
+- **Hari yang sama → lanjut.** `start` lagi pada hari lokal yang sama dalam 10 menit terakhir mengembalikan sesi yang sama (`resumed: true`). Refresh halaman tidak memecah sesi.
+- **Hari berbeda → sesi baru.** Data kemarin tidak pernah digabung ke hari ini.
+- **Jeda tidak dihitung.** Jarak antar-heartbeat di-cap 3 menit. Bila jeda lebih panjang (tab ditutup, laptop sleep), backend menutup sesi lama dan mengembalikan `rotated: true` dengan `session_id` baru — pakai ID baru itu untuk heartbeat berikutnya.
+- **Lintas tengah malam → dipecah.** Sesi 23:40–00:20 menjadi 20 menit di tanggal kemarin jam 23 dan 20 menit di hari ini jam 0, sehingga agregasi per jam tetap benar.
+
+### 9A.2 State kartu “Waktu Aktif Hari Ini”
+
+| Kondisi | Tampilan |
+|---|---|
+| `active_seconds = 0` | “Belum ada aktivitas hari ini”, timer 00:00 |
+| `0 < progress_percent < 100` | Timer + progress bar terhadap `target_minutes` (default 120) |
+| `target_reached = true` | Timer + badge target tercapai |
+| `running_session_id` terisi | Timer berjalan (hitung dari `running_since`) |
+
+Angka pendukung: `open_seconds` (waktu buka web), `focus_seconds` (irisan dengan sesi Focus Room), `focus_ratio`, `distraction_rate`, dan `longest_undistracted_session`.
+
+### 9A.3 State peta ritme
+
+| Status | Syarat | Tampilan |
+|---|---|---|
+| `belum_ada_data` | Tidak ada aktivitas pada rentang | Empty state, ajakan membuka web |
+| `mengumpulkan_data` | 1–6 hari data | “Lagi ngumpulin data (hari ke-N dari 7)”; window tetap dikirim tetapi `provisional: true` |
+| `siap` | ≥ 7 hari data | Heatmap + jam produktif + jam rawan sebagai fakta |
+
+`confidence` mengikuti jumlah hari: `rendah` (< 3), `sedang` (3–13), `tinggi` (≥ 14). Selama `provisional: true`, frontend sebaiknya menampilkan badge dan tidak menyajikan window sebagai kesimpulan final.
+
+### 9A.4 Cara membaca `hours`
+
+`hours` selalu berisi 24 entri. Tiap entri:
+
+- `score` 0–100 dan `zone`: `produktif` (75–100), `stabil` (45–74), `lesu` (1–44), `istirahat` (0/tanpa data);
+- `active_minutes`, `avg_tab_switch`, `completed_events`, `focus_minutes`, `active_days` untuk tooltip;
+- `has_data: false` berarti jam itu memang tidak ada aktivitas — bedakan dari skor rendah karena banyak distraksi.
+
+### 9A.5 Batasan yang harus disampaikan ke user
+
+- Waktu aktif hanya dihitung saat heartbeat terkirim (tab terlihat). Tab yang ditinggal dalam keadaan terbuka tidak menambah waktu aktif setelah batas timeout.
+- Sensitivitas keyboard/mouse tidak dibaca; tidak ada keystroke, URL, nama situs, kamera, atau mikrofon yang disimpan.
+- Skor adalah **pola relatif milik user**, bukan diagnosis atau perbandingan dengan orang lain.
 
 ---
 
@@ -1210,9 +1283,11 @@ terbaru. Ingat:
 | 7 | Forecast | `GET /forecast` | `siap`, 7 titik + rentang, drivers, backtest |
 | 8 | Quest hari ini | `GET /quests/today` | Maksimal 3 quest demo + penjelasan |
 | 9 | Selesaikan quest | `POST /quests/:id/respond` `{"action":"selesai"}` | `status=done`, reward 1, bandit berubah |
-| 10 | Laporan mingguan | `GET /reflection/weekly` | Metrik + delta + tepat dua refleksi |
-| 11 | Tunjukkan safety | `POST /safety/help` lalu `GET /quests/today` | Layar bantuan aktif, quest `paused_by_safety=true` |
-| 12 | Tutup safety | `POST /safety/events/:id/acknowledge` | `active=false`, quest kembali |
+| 10 | Waktu aktif hari ini | `GET /activity/today` | Detik aktif, target & progres, waktu buka vs waktu fokus, rekor sesi tanpa gangguan |
+| 11 | Peta ritme | `GET /activity/rhythm?days=7` | `siap`, 24 jam, jam produktif di pagi, jam rawan di sore |
+| 12 | Laporan mingguan | `GET /reflection/weekly` | Metrik + delta + tepat dua refleksi |
+| 13 | Tunjukkan safety | `POST /safety/help` lalu `GET /quests/today` | Layar bantuan aktif, quest `paused_by_safety=true` |
+| 14 | Tutup safety | `POST /safety/events/:id/acknowledge` | `active=false`, quest kembali |
 
 Catatan demo:
 
@@ -1220,6 +1295,10 @@ Catatan demo:
 - Quest demo sudah diseed; tidak perlu menunggu pemilihan baru.
 - Bila `GEMINI_API_KEY` kosong, coach tetap tampil dengan `fallback_used=true`; ini jalur produksi yang diuji, bukan mock.
 - Semua angka demo adalah sintetis dan tidak boleh diklaim sebagai validasi klinis.
+- Data activity demo sudah 30 hari, jadi `GET /activity/rhythm` langsung
+  `siap` (bukan `mengumpulkan_data`). Untuk mendemokan timer hidup, panggil
+  `POST /activity/sessions/start` lalu `GET /activity/today` lagi; `stop`
+  menutup sesi bila diperlukan.
 
 ---
 
@@ -1241,6 +1320,7 @@ Catatan demo:
 | `GET /coach/insight` | Wajib | — | — | — | — | Wajib |
 | `POST /coach/chat` | Wajib | — | — | — | — | Wajib |
 | `POST/GET /checkins` | — | — | — | — | Wajib | — |
+| `POST /activity/sessions/*`, `GET /activity/today`, `GET /activity/rhythm` | — | Wajib | — | — | — | — |
 | Safety | — | — | — | — | — | — |
 
 Keterangan “Opsional”: fitur tetap berjalan, tetapi sinyal yang dicabut tidak
@@ -1259,6 +1339,7 @@ dengan `details.signal`.
 | Quest | log, status, reward, penjelasan | turunan |
 | Coach | pesan chat, insight, input summary | ya |
 | Safety | trigger type, nama aturan, severity, timestamp | ya (tanpa teks) |
+| Activity | tanggal lokal, timestamp sesi, detik aktif, jumlah pindah tab | turunan (tanpa konten) |
 
 ### 18.3 Data yang tidak pernah disimpan/dikirim
 
@@ -1318,6 +1399,10 @@ dengan `details.signal`.
 13. **Body asing**: parser ketat menolak `user_id`, `url`, `keystrokes`, dan field tak dikenal.
 14. **Rate limit**: global 120/menit/IP; auth 10/menit/IP; demo 5/menit/IP; coach 12/menit/user (dapat dikonfigurasi).
 15. **Penghapusan data**: atomik, permanen, cascade; token lama langsung tidak valid.
+16. **Activity — tab ditutup tanpa stop**: sesi tetap tertutup pada `start` berikutnya (sisa waktu di-cap timeout), sehingga tidak pernah ada dua sesi terbuka.
+17. **Activity — jam mundur / dua tab**: interval negatif diabaikan dan agregat tidak pernah berkurang; dua `start` bersamaan menghasilkan satu sesi (unique index + retry).
+18. **Activity — lintas tengah malam**: sesi dipecah di 00:00 lokal dengan `end_reason=day_changed`, sehingga total tiap tanggal benar.
+19. **Activity — data < 7 hari**: `status=mengumpulkan_data`, `provisional=true`; window dikirim tetapi bukan kesimpulan final.
 
 ---
 
@@ -1331,6 +1416,8 @@ dengan `details.signal`.
 - Laporan mingguan memakai template deterministik, bukan LLM.
 - Jadwal Focus DNA adalah usulan yang dihitung saat dibaca, belum dipersist.
 - Belum ada endpoint PDF; cetak memakai print stylesheet browser.
+- Waktu aktif hanya dihitung saat heartbeat terkirim (tab terlihat); tab yang ditinggal tidak menambah waktu aktif setelah batas timeout.
+- Jam produktif/rawan adalah pola relatif milik user (butuh ≥ 7 hari), bukan norma populasi atau diagnosis.
 - Belum ada verifikasi email, reset password, atau ekspor data JSON pada iterasi ini.
 - Rate limiter masih in-memory; deploy multi-instance perlu Redis.
 - CSRF mengandalkan `SameSite=Lax` dan asumsi frontend/API satu situs.
@@ -1370,6 +1457,11 @@ dengan `details.signal`.
 | `POST` | `/api/v1/quests/:id/respond` | `typing_dynamics` |
 | `POST` | `/api/v1/feedback` | `typing_dynamics` |
 | `GET` | `/api/v1/reflection/weekly` | `typing_dynamics` |
+| `POST` | `/api/v1/activity/sessions/start` | `tab_activity` |
+| `POST` | `/api/v1/activity/sessions/heartbeat` | `tab_activity` |
+| `POST` | `/api/v1/activity/sessions/stop` | `tab_activity` |
+| `GET` | `/api/v1/activity/today` | `tab_activity` |
+| `GET` | `/api/v1/activity/rhythm` | `tab_activity` |
 | `GET` | `/api/v1/coach/insight` | `typing_dynamics` + `coach_llm` |
 | `POST` | `/api/v1/coach/chat` | `typing_dynamics` + `coach_llm` |
 | `GET` | `/api/v1/safety/status` | — |

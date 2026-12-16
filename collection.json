@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "9bc67c02-9b41-49c2-a34c-88e4091715b4",
     "name": "Mindscape API — Techcomfest 2027",
-    "description": "Koleksi Postman untuk **seluruh endpoint Mindscape API**.\nMelengkapi `docs/IMPLEMENTATION.md` dan `docs/user_flow.md`.\n\n### Cara pakai\n\n1. Jalankan backend (default `http://localhost:3000`). Ubah variabel\n   `host` bila port/domain berbeda.\n2. Pilih salah satu jalur:\n   - **Demo (disarankan untuk juri):** jalankan\n     `01 — Demo → Mulai sesi demo`. Data 30 hari sintetis dan semua\n     consent langsung aktif.\n   - **Akun asli:** jalankan `02 — Auth → Register akun`, lalu request\n     lain secara berurutan.\n3. Cookie `ms_at` dan `ms_rt` disimpan otomatis oleh Postman. Tidak\n   perlu menyalin token ke header.\n4. Jalankan folder secara berurutan. Variabel yang diisi otomatis:\n   `user_id`, `window_id`, `quest_log_id`, `quest_log_id_2`,\n   `safety_event_id`, `thread_id`.\n5. Request **Logout**, **Hapus semua data**, dan **uji keyword krisis**\n   nonaktif secara default. Set variabel `allow_logout`,\n   `allow_delete`, atau `allow_crisis_test` menjadi `true` bila ingin\n   mengujinya.\n6. Untuk menguji penolakan consent, jalankan folder\n   `13 — Uji Penolakan Consent`. Folder itu mencabut `checkin_data`,\n   memastikan `403`, lalu memulihkannya sendiri.\n\n### Catatan\n\n- Semua data demo sintetis; bukan validasi klinis.\n- `:id` pada respond quest adalah UUID `quest_log`, bukan `quests.id`.\n- Window dikirim sebagai agregat 5 menit; tidak ada keystroke/URL.\n- Bila backend memakai cookie `Secure` (production/HTTPS), gunakan\n  URL HTTPS agar cookie dikirim.\n- Rate limit: global 120/menit/IP, auth 10/menit/IP, demo 5/menit/IP,\n  coach 12/menit/user.",
+    "description": "Koleksi Postman untuk **seluruh endpoint Mindscape API**.\nMelengkapi `docs/IMPLEMENTATION.md` dan `docs/user_flow.md`.\n\n### Cara pakai\n\n1. Jalankan backend (default `http://localhost:3000`). Ubah variabel\n   `host` bila port/domain berbeda.\n2. Pilih salah satu jalur:\n   - **Demo (disarankan untuk juri):** jalankan\n     `01 — Demo → Mulai sesi demo`. Data 30 hari sintetis dan semua\n     consent langsung aktif.\n   - **Akun asli:** jalankan `02 — Auth → Register akun`, lalu request\n     lain secara berurutan.\n3. Cookie `ms_at` dan `ms_rt` disimpan otomatis oleh Postman. Tidak\n   perlu menyalin token ke header.\n4. Jalankan folder secara berurutan. Variabel yang diisi otomatis:\n   `user_id`, `window_id`, `quest_log_id`, `quest_log_id_2`,\n   `safety_event_id`, `thread_id`, `activity_session_id`.\n5. Request **Logout**, **Hapus semua data**, dan **uji keyword krisis**\n   nonaktif secara default. Set variabel `allow_logout`,\n   `allow_delete`, atau `allow_crisis_test` menjadi `true` bila ingin\n   mengujinya.\n6. Untuk menguji penolakan consent, jalankan folder\n   `13 — Uji Penolakan Consent`. Folder itu mencabut `checkin_data`,\n   memastikan `403`, lalu memulihkannya sendiri.\n\n### Catatan\n\n- Semua data demo sintetis; bukan validasi klinis.\n- `:id` pada respond quest adalah UUID `quest_log`, bukan `quests.id`.\n- Window dikirim sebagai agregat 5 menit; tidak ada keystroke/URL.\n- `15 — Activity Tracking` memakai consent `tab_activity`. Timer hanya\n  berjalan selama heartbeat terkirim; tidak ada keystroke/URL/situs yang\n  disimpan.\n- Bila backend memakai cookie `Secure` (production/HTTPS), gunakan\n  URL HTTPS agar cookie dikirim.\n- Rate limit: global 120/menit/IP, auth 10/menit/IP, demo 5/menit/IP,\n  coach 12/menit/user.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1938,6 +1938,324 @@
           ]
         }
       ]
+    },
+    {
+      "name": "15 — Activity Tracking (Waktu Aktif)",
+      "description": "Waktu aktif web: kapan timer berjalan, jam paling produktif, dan jam rawan\ngangguan. Semua timestamp ditentukan server; klien hanya mengirim\n`session_id` dan `tab_switch_delta`.\n\n- Jalankan **Start** dulu; ID sesi disimpan otomatis ke `activity_session_id`.\n- **Heartbeat** dipanggil tiap 30–60 detik selama tab terlihat. Bila\n  `rotated=true`, pakai `session_id` baru dari response (sudah disimpan\n  otomatis oleh script test).\n- **Stop** dipanggil saat tab ditutup. Aman dipanggil berulang (idempoten).\n- Consent `tab_activity` wajib; tanpa itu semua endpoint membalas\n  `403 CONSENT_REQUIRED`.\n- Jeda antar-heartbeat di-cap `ACTIVITY_HEARTBEAT_TIMEOUT` (default 3 menit),\n  jadi tab yang ditinggal tidak menambah waktu aktif.\n- Sesi yang melewati tengah malam dipecah otomatis di 00:00 lokal.\n- Yang disimpan hanya durasi agregat dan jumlah pindah tab — tidak ada\n  keystroke, URL, nama situs, kamera, atau mikrofon.",
+      "item": [
+        {
+          "name": "Mulai sesi aktivitas",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activity/sessions/start",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity",
+                "sessions",
+                "start"
+              ]
+            },
+            "description": "Membuka sesi waktu aktif. Body boleh kosong (`{}`) karena seluruh\ntimestamp dibuat server.\n\n- Bila masih ada sesi terbuka pada hari lokal yang sama dan jeda\n  ≤ `ACTIVITY_RESUME_WINDOW` (default 10 menit) → sesi yang sama\n  dilanjutkan, `resumed: true`. Refresh halaman tidak memecah sesi.\n- Tanggal lokal berbeda atau jeda lebih panjang → sesi baru.\n- Response `201` berisi `session_id` + ringkasan `today` agar kartu timer\n  langsung terisi.\n\nSimpan `session_id` ke variabel `activity_session_id` (otomatis).",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"201 Created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "",
+                  "pm.test(\"Sesi aktif dan ID tersimpan\", function () {",
+                  "  pm.expect(data.session_id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(data.running).to.eql(true);",
+                  "});",
+                  "",
+                  "pm.test(\"Response tidak memuat user_id\", function () {",
+                  "  pm.expect(JSON.stringify(data)).to.not.include(\"user_id\");",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"activity_session_id\", data.session_id || \"\");"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Heartbeat aktivitas",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activity/sessions/heartbeat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity",
+                "sessions",
+                "heartbeat"
+              ]
+            },
+            "description": "Mencatat aktivitas sejak heartbeat terakhir.\n\n- `session_id` wajib; `tab_switch_delta` opsional (0–100).\n- Field lain seperti `url`, `site_name`, `keystrokes`, `active_seconds`,\n  atau `user_id` **ditolak** `400 VALIDATION_ERROR` + `details.field`.\n- `rotated: true` berarti jeda melebihi heartbeat timeout: sesi lama\n  ditutup dan `session_id` pada response adalah sesi baru.\n- Sesi yang sudah ditutup → `409 CONFLICT`; panggil Start lagi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{activity_session_id}}\",\n  \"tab_switch_delta\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"activity_session_id\")) {",
+                  "  throw new Error(\"Jalankan \\\"Mulai sesi aktivitas\\\" dulu untuk mengisi activity_session_id.\");",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "",
+                  "pm.test(\"Timer bertambah\", function () {",
+                  "  pm.expect(data.running).to.eql(true);",
+                  "  pm.expect(data.today.active_seconds).to.be.at.least(0);",
+                  "});",
+                  "",
+                  "// rotated=true berarti jeda melebihi heartbeat timeout: pakai ID baru.",
+                  "if (data.rotated && data.session_id) {",
+                  "  pm.collectionVariables.set(\"activity_session_id\", data.session_id);",
+                  "} else if (data.session_id) {",
+                  "  pm.collectionVariables.set(\"activity_session_id\", data.session_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Waktu aktif hari ini",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/activity/today",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity",
+                "today"
+              ]
+            },
+            "description": "Kartu **Waktu Aktif Hari Ini**: `active_seconds`, `active_minutes`,\n`target_minutes` (default 120), `progress_percent`, `target_reached`,\n`sessions`, `running_session_id`/`running_since`.\n\nAngka pendukung:\n\n- `open_seconds` — total waktu buka web hari ini.\n- `focus_seconds` / `focus_ratio` — irisan waktu aktif dengan sesi Focus\n  Room (dihitung per jam, tidak pernah melebihi `open_seconds`).\n- `distraction_rate` — pindah tab per jam aktif.\n- `longest_undistracted_session` — rekor sesi tanpa pindah tab (30 hari).\n\nSemua angka adalah tanggal lokal user (`timezone` di response)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "",
+                  "pm.test(\"Kartu waktu aktif lengkap\", function () {",
+                  "  pm.expect(data).to.have.property(\"active_seconds\");",
+                  "  pm.expect(data).to.have.property(\"target_minutes\");",
+                  "  pm.expect(data).to.have.property(\"progress_percent\");",
+                  "});",
+                  "",
+                  "pm.test(\"Response tidak memuat user_id\", function () {",
+                  "  pm.expect(JSON.stringify(data)).to.not.include(\"user_id\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Peta ritme — jam produktif & jam rawan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/activity/rhythm?days=7",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity",
+                "rhythm"
+              ]
+            },
+            "description": "Peta 24 jam + **jam paling produktif** dan **jam rawan gangguan**.\n\n- `days` = 1–30 (default 7). Nilai lain → `400 VALIDATION_ERROR`.\n- Skor tiap jam 0–100: durasi aktif 40% + stabilitas tab 30% +\n  penyelesaian sesi/tugas 20% + konsistensi 10%.\n- Zona: `produktif` 75–100, `stabil` 45–74, `lesu` 1–44,\n  `istirahat` 0/tanpa data.\n- `productive_window`: 2–3 jam berurutan dengan rata-rata skor tertinggi.\n- `distraction_window`: `argmax(tab_switch / menit_aktif)`, minimal 10\n  menit aktif dan ≥ 2 pindah tab.\n- Status: `belum_ada_data`, `mengumpulkan_data` (< 7 hari →\n  `provisional: true`, `days_needed` > 0, `confidence` rendah/sedang),\n  `siap` (≥ 7 hari). Jangan tampilkan window sebagai fakta saat provisional.\n- `trend` membandingkan skor hari ini dengan rata-rata 7 hari sebelumnya.\n\nDemo 30 hari langsung menghasilkan `siap` dengan jam produktif di pagi\ndan jam rawan di sore."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "",
+                  "pm.test(\"24 jam selalu dikirim\", function () {",
+                  "  pm.expect(data.hours).to.be.an(\"array\").with.lengthOf(24);",
+                  "});",
+                  "",
+                  "pm.test(\"Zona valid\", function () {",
+                  "  const zones = [\"produktif\", \"stabil\", \"lesu\", \"istirahat\"];",
+                  "  data.hours.forEach(function (h) {",
+                  "    pm.expect(zones).to.include(h.zone);",
+                  "  });",
+                  "});",
+                  "",
+                  "// Di bawah 7 hari data, window masih sementara dan tidak boleh disajikan",
+                  "// sebagai fakta final.",
+                  "pm.test(\"Status data konsisten\", function () {",
+                  "  const allowed = [\"belum_ada_data\", \"mengumpulkan_data\", \"siap\"];",
+                  "  pm.expect(allowed).to.include(data.status);",
+                  "  if (data.status !== \"siap\") {",
+                  "    pm.expect(data.provisional).to.eql(true);",
+                  "    pm.expect(data.days_needed).to.be.above(0);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tutup sesi aktivitas",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/activity/sessions/stop",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "activity",
+                "sessions",
+                "stop"
+              ]
+            },
+            "description": "Menutup sesi saat tab ditutup. Delta pindah tab terakhir tetap dicatat.\n\n- Response memakai bentuk yang sama dengan Start/Heartbeat, dengan\n  `running: false`.\n- Idempoten: memanggil ulang untuk sesi yang sudah ditutup tetap `200`.\n- `session_id` milik user lain → `404 NOT_FOUND` (bukan `403`), agar\n  keberadaan sesi user lain tidak bocor.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{activity_session_id}}\",\n  \"tab_switch_delta\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"activity_session_id\")) {",
+                  "  throw new Error(\"Jalankan \\\"Mulai sesi aktivitas\\\" dulu untuk mengisi activity_session_id.\");",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "",
+                  "pm.test(\"Sesi ditutup\", function () {",
+                  "  pm.expect(data.running).to.eql(false);",
+                  "  pm.expect(data.today.running_session_id).to.be.oneOf([undefined, null]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "variable": [
@@ -2033,6 +2351,11 @@
     },
     {
       "key": "thread_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "activity_session_id",
       "value": "",
       "type": "string"
     }

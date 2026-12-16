@@ -3,7 +3,7 @@
 > Dokumen ini mencatat pekerjaan yang **sudah benar-benar diimplementasikan dan diuji**.
 > Fase yang belum dikerjakan tidak diklaim selesai.
 >
-> Terakhir diperbarui: 13 Desember 2026
+> Terakhir diperbarui: 16 Desember 2026
 
 ---
 
@@ -23,6 +23,7 @@
 | **Phase 9 (F8)** | Safety net deterministik: pemicu mood rendah 3 hari + stres ≥ p90 personal, kata kunci krisis (chat/catatan), tombol bantuan manual; `GET /v1/safety/status`, `POST /v1/safety/help`, acknowledge event; `safety_events` hanya menyimpan nama aturan; `pause_quests`; tersedia tanpa consent | ✅ Selesai & teruji |
 | **Phase 10 (F13)** | Pusat privasi: `DELETE /v1/me/data` menghapus akun + seluruh data turunan dalam transaksi, konfirmasi eksplisit `HAPUS`, pembersihan cookie/sesi, cascade database untuk check-in, window, ML, coach, safety, quest, dan tabel addon | ✅ Selesai & teruji |
 | **Phase 11 (F10, F11, F12/X7)** | Fitur Should: forecast burnout 7 hari (Holt-Winters/linear + rentang + faktor pendorong), Recharge Quests harian maksimal 3 dengan Thompson Sampling + feedback, dan laporan mingguan + dua pertanyaan refleksi | ✅ Selesai & teruji |
+| **Phase 12 (Activity Tracking)** | Waktu aktif web: `POST /v1/activity/sessions/start|heartbeat|stop` + `GET /v1/activity/today|rhythm`. Timer per tanggal lokal, pemecahan sesi lintas jam & tengah malam, agregat `activity_hourly`, skor 0–100 per jam (durasi 40% + stabilitas 30% + penyelesaian 20% + konsistensi 10%), jam produktif & jam rawan dari data, status “mengumpulkan data” < 7 hari, data demo ikut terisi | ✅ Selesai & teruji |
 
 **Kondisi build saat ini:**
 
@@ -82,8 +83,14 @@ integration test  OK (PostgreSQL nyata)
 | Laporan mingguan | Dihitung **saat dibaca** dari 7 hari terakhir vs 7 hari sebelumnya, **tanpa LLM**; dua pertanyaan refleksi deterministik | Laporan harus selalu mengikuti data terbaru dan tidak bergantung pada provider eksternal. |
 | Consent Phase 11 | Ketiga fitur memerlukan `typing_dynamics`; data tidur/mood/check-in di laporan dan forecast di-mask bila `checkin_data` dicabut | Konsisten dengan fitur turunan lain: pencabutan consent harus mengubah hasil, bukan hanya menyembunyikan UI. |
 
-Tidak ada tabel baru yang dibuat: seluruh kebutuhan F1–F13 sudah tersedia di `schema.sql`
+Phase 0–11 tidak membuat tabel baru: seluruh kebutuhannya sudah tersedia di `schema.sql`
 (`users`, `auth_sessions`, `consents`, `checkins`, `checkin_tags`, `activity_tags`, `feature_windows`, `focus_sessions`, tabel ML, `quest_log`, `coach_messages`, `safety_events`, dan tabel addon). Phase 9 mulai memakai `safety_events`; Phase 10 tidak menambah skema, hanya memastikan seluruh tabel turunan memakai `ON DELETE CASCADE` ke `users`. Phase 11 memakai tabel yang sudah ada: `forecasts` untuk proyeksi, serta `quests`/`quest_conditions`/`quest_log`/`bandit_arms` untuk quest dan Thompson Sampling; laporan mingguan hanya membaca `daily_summary`, `daily_conditions`, `checkins`, dan `quest_log`.
+
+**Phase 12 adalah satu-satunya fase yang menambah skema**: `activity_sessions`
+(sesi mentah + unique index satu sesi terbuka per user) dan `activity_hourly`
+(agregat `active_seconds` + `tab_switch_count` per tanggal lokal + jam). Tabel
+ini didefinisikan di `migrations/0003_activity_tracking.sql` dan juga
+ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 
 ---
 
@@ -141,6 +148,14 @@ Tidak ada tabel baru yang dibuat: seluruh kebutuhan F1–F13 sudah tersedia di `
 | `services/focus_dna_engine.go` | Ekstraksi profil per jam + masking consent, standardisasi z, K-Means deterministik (farthest-first semua seed, inertia terkecil), silhouette untuk memilih `k` 2–4, peringkat klaster + label, skor fokus relatif, estimasi durasi, dan penyusun blok jadwal. |
 | `services/focus_dna_service.go` | Orkestrasi F9: cek kesegaran snapshot, deteksi snapshot sintetis/missing metadata, recompute, override durasi dari median sesi fokus (90 hari, clamp 15–120, bulat 5), mapping snapshot ke response, metadata JSONB (jam, fitur, hari aktif, window, sumber durasi). |
 | `dto/focus_dna.go` | Response `GET /v1/focus-dna` tanpa `user_id`: status, jam emas/stabil/lesu, durasi optimal, klaster, jadwal, explainer, disclaimer. |
+| `migrations/0003_activity_tracking.sql` | Tabel `activity_sessions` (sesi mentah + unique index satu sesi terbuka per user) dan `activity_hourly` (PK `user_id, activity_date, hour`), trigger `updated_at`, serta `purge_user_data` yang ikut membersihkan data activity. |
+| `models/activity/session.go` | Model `activity_sessions`: tanggal lokal, `started_at`/`last_seen_at`/`ended_at`, `active_seconds`, `tab_switch_count`, `end_reason`. |
+| `models/activity/hourly.go` | Model `activity_hourly`: agregat `active_seconds` dan `tab_switch_count` per tanggal lokal + jam. |
+| `repositories/activity_repository.go` | `LockOpenSession`/`LockSession` (row lock `FOR UPDATE`), `WithinTx`, `CreateSession`, `UpdateSession`, `TouchSession` (increment atomik), `UpsertHourly` (ON CONFLICT increment), `ListHourly`, `ListSessionsByDate`, `ListFocusSessions`, `ListCompletedTasks` (hanya id + `completed_at`). |
+| `services/activity_rhythm.go` | Fungsi murni: `splitActivityInterval` (pecah per jam & tengah malam), `mergeActivityHourly`, `activityHourlyRows`, `activityHourScore`, `activityZone`, `focusOverlapByHour`, `completedEventsByHour`, `aggregateActivityHours`, `selectPeakHour`, `selectProductiveWindow`, `selectDistractionWindow`, `selectLongestUndistractedSession`, `computeActivityTrend`, `buildActivityRhythm`. |
+| `services/activity_service.go` | Orkestrasi lifecycle: `Start` (resume/rotate), `Heartbeat` (cap timeout, pecah tengah malam, flush per jam), `Stop`, `Today`, `Rhythm`, plus `flush`, `closeSession`, `openSession`, `isResumable`, `nextLocalMidnight`. |
+| `dto/activity.go` | Request `start`/`heartbeat`/`stop` (validasi `session_id`, `tab_switch_delta` 0–100) dan response `today`, `session`, `rhythm` (24 jam, window, tren, explainer, disclaimer) tanpa `user_id`. |
+| `handlers/activity_handler.go` | Lima endpoint activity; body opsional pada `start`, parser ketat pada `heartbeat`/`stop`, validasi query `days` 1–30. |
 | `services/llm_client.go` | Antarmuka `LLMClient` + `GeminiClient`: REST `generateContent`, model default `gemini-3.8-flash` (bisa diubah via `LLM_MODEL`), API key di header `x-goog-api-key`, timeout default 8 detik, batas respons 1 MiB, error non-2xx diteruskan sebagai error (bukan panic). `NewGeminiClient` mengembalikan `nil` bila provider bukan Gemini atau key kosong. |
 | `services/safety_keywords.go` | `CrisisRule`, daftar aturan krisis, dan `DetectCrisisKeywords` deterministik. Normalisasi huruf kecil/tanda baca; hasil hanya nama aturan, bukan teks pengguna. |
 | `services/coach_service.go` | Inti F7: `DailyInsight` dengan cache harian, `Chat` dengan riwayat pendek, pembangun ringkasan input (tanpa PII), prompt guardrail + `scope`, parsing/validasi output JSON, fallback template, deteksi krisis sebelum LLM, dan kartu bantuan. Phase 9 menambahkan pencatatan `safety_events` pada jalur krisis (best-effort). |
@@ -201,8 +216,8 @@ Tidak ada tabel baru yang dibuat: seluruh kebutuhan F1–F13 sudah tersedia di `
 | `handlers/errors.go` | **Diperbarui.** `parseStrictBody` menolak field asing (URL/keystroke/`user_id` dari klien) dengan `400 VALIDATION_ERROR` + `details.field`. |
 | `scheduler/demo_cleanup.go` | `CleanupExpiredDemos` + goroutine berkala (default tiap 1 jam) untuk menghapus akun demo kedaluwarsa. |
 | `seeder/demo.go` | Menyimpan seluruh data demo via `tx` pemanggil (atomik). |
-| `seeder/demo_data.go` | Generator data sintetis 30 hari: check-in, feature window, baseline, daily summary + top factors, daily condition, Focus DNA, forecast, quest log, consent. |
-| `routes/route.go` | **Ditulis ulang.** Wiring repository → service → handler, rate limiter global/auth/demo, auth per-route, fallback 404/405 ber-envelope. Phase 7 menambah `FocusDNARepository`/`FocusDNAService`/`FocusDNAHandler`, route `GET /v1/focus-dna`, dan entri `knownPaths`. Phase 8 menambah `CoachRepository`/`CoachService`/`CoachHandler`, limiter per user (`COACH_RATE_LIMIT_PER_MIN`), middleware consent `coach_llm`, route coach, dan entri `knownPaths`. Phase 9 menambah `SafetyRepository`/`SafetyService`/`SafetyHandler`, tiga route safety **tanpa consent**, serta `knownPaths`/`knownPrefixes` untuk 405. Phase 10 menambah `PrivacyRepository`/`PrivacyService`/`PrivacyHandler` dan route `DELETE /v1/me/data`. Phase 11 menambah `ForecastRepository`/`ForecastService`/`ForecastHandler`, `QuestRepository`/`QuestService`/`QuestHandler`, `WeeklyService`/`WeeklyHandler`, lima route baru, entri `knownPaths` (`/forecast`, `/quests/today`, `/feedback`, `/reflection/weekly`), dan `knownPrefixes` `/api/v1/quests/`. |
+| `seeder/demo_data.go` | Generator data sintetis 30 hari: check-in, feature window, baseline, daily summary + top factors, daily condition, Focus DNA, forecast, quest log, consent, serta sesi aktivitas + agregat per jam (pola pagi produktif, sore rawan) untuk Phase 12. |
+| `routes/route.go` | **Ditulis ulang.** Wiring repository → service → handler, rate limiter global/auth/demo, auth per-route, fallback 404/405 ber-envelope. Phase 7 menambah `FocusDNARepository`/`FocusDNAService`/`FocusDNAHandler`, route `GET /v1/focus-dna`, dan entri `knownPaths`. Phase 8 menambah `CoachRepository`/`CoachService`/`CoachHandler`, limiter per user (`COACH_RATE_LIMIT_PER_MIN`), middleware consent `coach_llm`, route coach, dan entri `knownPaths`. Phase 9 menambah `SafetyRepository`/`SafetyService`/`SafetyHandler`, tiga route safety **tanpa consent**, serta `knownPaths`/`knownPrefixes` untuk 405. Phase 10 menambah `PrivacyRepository`/`PrivacyService`/`PrivacyHandler` dan route `DELETE /v1/me/data`. Phase 11 menambah `ForecastRepository`/`ForecastService`/`ForecastHandler`, `QuestRepository`/`QuestService`/`QuestHandler`, `WeeklyService`/`WeeklyHandler`, lima route baru, entri `knownPaths` (`/forecast`, `/quests/today`, `/feedback`, `/reflection/weekly`), dan `knownPrefixes` `/api/v1/quests/`. Phase 12 menambah `ActivityRepository`/`ActivityService`/`ActivityHandler`, lima route `/v1/activity/*` dengan middleware consent `tab_activity`, dan lima entri `knownPaths`. |
 
 ### 3.6 Test
 
@@ -230,6 +245,8 @@ Tidak ada tabel baru yang dibuat: seluruh kebutuhan F1–F13 sudah tersedia di `
 | `tests/insight_today_integration_test.go` | **Integration** F5/F14: dashboard otomatis menyegarkan ringkasan, tren 14 hari, insight utama + explainer, GET kedua tidak menghitung ulang, data baru memicu penyegaran, learning baseline, user tanpa data, isolasi antar user, 401, 405, dan consent. |
 | `services/focus_dna_engine_test.go` | Unit test F9: pemilihan `k` via silhouette, determinisme K-Means, masking fitur saat consent dicabut, label & jam emas/lesu, penolakan profil identik, aturan jadwal berat-pagi dan rollover besok, median durasi sesi, serta hitung hari aktif/jam unik. |
 | `tests/focus_dna_integration_test.go` | **Integration** F9: hitung pertama, snapshot dipakai ulang, recompute saat window/consent berubah, durasi dari sesi fokus, status data kurang/tanpa data, isolasi ritme antar user, jalur demo (snapshot sintetis diganti mesin asli), 401, 405, dan 403 consent typing. |
+| `services/activity_rhythm_test.go` | Unit test Phase 12: pemecahan interval lintas jam (09:40–10:20) dan tengah malam (23:40–00:20), interval kosong/negatif, bobot skor jam, batas zona, pengabaian baris di luar rentang, pemilihan window produktif (blok 2 jam mengalahkan jam tunggal), fallback peak hour, window rawan berbasis rasio/menit, ambang minimal menit & switch, rekor sesi tanpa gangguan, status `mengumpulkan_data`/`siap`/`belum_ada_data`, tren, event penyelesaian dari sesi fokus + tugas, `nextLocalMidnight`, `isResumable`, dan merge baris agregat. |
+| `tests/activity_integration_test.go` | **Integration** Phase 12: start 201 + resume pada hari sama, heartbeat menambah durasi (akumulatif), agregat `activity_hourly` pada jam lokal yang benar, penolakan delta negatif & field `url`, isolasi user, stop idempoten, ritme 24 jam `provisional`, validasi query `days`, pemecahan lintas tengah malam (jam 23 kemarin + sisa hari ini), rotasi saat jeda melebihi heartbeat timeout, data demo (sesi + hourly) menghasilkan status `siap` dengan jam produktif pagi & jam rawan sore, 401/405, dan 403 consent `tab_activity`. |
 | `services/coach_service_test.go` | Unit test F7: deteksi kata krisis, validasi output insight/chat (JSON, `scope`, maks 3 saran, batas 120 kata, penolakan istilah diagnosis/obat), klasifikasi scope pesan aplikasi/off-topic/on-topic beserta jawaban deterministiknya, fallback learning/tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient` (key/provider), serta `GeminiClient` lewat `httptest` (header key, path model, key tidak di URL/body, error non-2xx). |
 | `tests/coach_integration_test.go` | **Integration** F7: insight fallback + cache harian, chat thread baru & lanjutan, pesan krisis tanpa LLM dan tanpa riwayat chat, validasi pesan kosong/panjang/thread invalid/field `user_id`, thread milik user lain 404, consent `coach_llm` 403, 401, dan 405. |
 | `services/safety_service_test.go` | Unit test F8: deteksi streak mood berakhir hari ini/kemarin, pemutusan oleh mood normal/gap, persentil nearest-rank, dan status safety (aktif → `pause_quests`, idle → bantuan tetap tersedia). |
@@ -276,6 +293,11 @@ Base URL: `/api/v1`
 | `POST` | `/quests/:id/respond` | access cookie + consent `typing_dynamics` | Respons `started`/`later`/`skipped`/`done` untuk satu `quest_log` |
 | `POST` | `/feedback` | access cookie + consent `typing_dynamics` | Bentuk alternatif respons quest (`quest_log_id` + `action`) |
 | `GET` | `/reflection/weekly` | access cookie + consent `typing_dynamics` | Ringkasan mingguan + dua pertanyaan refleksi (tanpa LLM) |
+| `POST` | `/activity/sessions/start` | access cookie + consent `tab_activity` | Buka atau lanjutkan sesi waktu aktif (body opsional) |
+| `POST` | `/activity/sessions/heartbeat` | access cookie + consent `tab_activity` | Catat aktivitas sejak heartbeat terakhir + `tab_switch_delta` |
+| `POST` | `/activity/sessions/stop` | access cookie + consent `tab_activity` | Tutup sesi saat tab ditutup |
+| `GET` | `/activity/today` | access cookie + consent `tab_activity` | Kartu “Waktu Aktif Hari Ini”: durasi, target, sesi, waktu fokus, rekor |
+| `GET` | `/activity/rhythm` | access cookie + consent `tab_activity` | Peta ritme per jam, jam produktif, jam rawan, tren, confidence (`?days=1..30`) |
 
 Catatan:
 - Access token: **15 menit** (default, `JWT_ACCESS_TTL`).
@@ -292,6 +314,16 @@ Catatan:
 - `POST /insights/recompute` memakai `user_id` dari sesi. Consent sinyal lain (`tab_activity`, `idle_activity`, `scroll_activity`, `checkin_data`) dibaca di service: data yang consent-nya dicabut **tidak** ikut dihitung, bukan membuat request gagal.
 - Recompute bersifat **idempoten**: memanggil ulang pada tanggal yang sama menimpa `daily_summary` dan mengganti `daily_conditions`, tanpa membuat duplikat.
 - `GET /insights/today` membaca `daily_summary` tersimpan. Ringkasan dihitung ulang hanya bila belum ada, ada window/check-in baru setelah `computed_at`, atau consent berubah. Dengan begitu permintaan dashboard berulang tidak selalu menjalankan recompute penuh.
+- Endpoint activity memakai `user_id` dari sesi dan **tidak menerima timestamp dari klien**: `started_at`, `last_seen_at`, dan `ended_at` selalu ditentukan server. `POST /activity/sessions/heartbeat` dan `/stop` memakai parser ketat sehingga field seperti `url`, `keystrokes`, `site_name`, `active_seconds`, atau `user_id` ditolak `400 VALIDATION_ERROR`.
+- `POST /activity/sessions/start` bersifat idempoten untuk hari yang sama: bila masih ada sesi terbuka pada tanggal lokal yang sama dan jeda ≤ `ACTIVITY_RESUME_WINDOW` (default 10 menit), sesi yang sama dilanjutkan (`resumed: true`). Bila tanggal lokal berbeda, jeda melewati resume window, atau sesi lama sudah ditutup, sesi baru dibuat.
+- Jeda antar-heartbeat **tidak** dihitung sebagai waktu aktif: delta di-cap ke `ACTIVITY_HEARTBEAT_TIMEOUT` (default 3 menit). Bila jeda melebihi batas itu, sesi lama ditutup (`heartbeat_timeout`) dan sesi baru dibuat (`rotated: true`).
+- Sesi yang melewati tengah malam **dipecah** menjadi dua baris `activity_sessions` (dan dua tanggal `activity_hourly`): sesi lama ditutup tepat 00:00 lokal dengan `end_reason=day_changed`, sesi baru dimulai dari 00:00. Interval tiap heartbeat juga dipecah per batas jam lokal sehingga sesi 09:40–10:20 menjadi 20 menit di jam 9 dan 20 menit di jam 10.
+- `activity_hourly` di-upsert secara atomik (`active_seconds` dan `tab_switch_count` dijumlahkan, bukan ditimpa) dalam transaksi yang sama dengan pembaruan sesi.
+- `GET /activity/today`: `active_seconds` (durasi aktif), `target_minutes`/`progress_percent` (default target 120 menit, `ACTIVITY_DAILY_TARGET_MIN`), `sessions`, `open_seconds` vs `focus_seconds` (irisan waktu aktif dengan sesi Focus Room, dibatasi per jam agar tidak melebihi waktu buka web), `focus_ratio`, `distraction_rate`, dan `longest_undistracted_session` (rekor 30 hari tanpa pindah tab).
+- `GET /activity/rhythm`: skor tiap jam 0–100 dari **durasi aktif 40% + stabilitas tab 30% + penyelesaian sesi/tugas 20% + konsistensi 10%**. Zona: `produktif` 75–100, `stabil` 45–74, `lesu` 1–44, `istirahat` 0/tanpa data. `productive_window` dipilih dari 2–3 jam berurutan dengan rata-rata skor tertinggi; `distraction_window` dari `argmax(tab_switch / menit_aktif)` dengan syarat minimal 10 menit aktif dan ≥ 2 pindah tab. Tidak ada jam yang di-hardcode.
+- Status ritme: `belum_ada_data` (tanpa aktivitas), `mengumpulkan_data` (< 7 hari, `provisional: true`, window tetap dikirim tetapi ditandai sementara, `confidence` rendah/sedang), `siap` (≥ 7 hari). Backend tidak pernah menyajikan window sebagai fakta saat data kurang.
+- `.env` baru: `ACTIVITY_DAILY_TARGET_MIN` (120), `ACTIVITY_HEARTBEAT_TIMEOUT` (3m), `ACTIVITY_RESUME_WINDOW` (10m). Nilai ≤ 0 memakai default.
+- Data activity **tidak** menyimpan keystroke, URL, nama situs, screenshot, kamera, atau mikrofon. Yang tersimpan hanya `active_seconds`, `tab_switch_count`, dan timestamp sesi.
 - `GET /focus-dna` memakai `user_id` dari sesi. Consent `typing_dynamics` dijaga middleware; consent `tab_activity`, `idle_activity`, dan `scroll_activity` diperiksa di service sehingga fitur yang dicabut **tidak** masuk ke klaster dan snapshot dihitung ulang. Response tidak memuat `user_id` maupun data mentah per window.
 - Endpoint coach memakai `user_id` dari sesi, bukan body. `POST /coach/chat` memakai parser ketat: `user_id` atau field asing lain ditolak `400 VALIDATION_ERROR`.
 - Consent `coach_llm` **dan** `typing_dynamics` wajib pada kedua endpoint coach. `coach_llm` juga diperiksa ulang di service (defense-in-depth).
@@ -1409,6 +1441,221 @@ GET /api/v1/reflection/weekly
 
 Bila consent `checkin_data` dicabut, `sleep`, `mood_average`, `checkin_days`, dan `sleep_nights_below_6` tidak dikirim. Status `< 4` hari data adalah `belum_cukup_data`.
 
+### 5.21 Activity tracking — waktu aktif, jam produktif, jam rawan (Phase 12)
+
+Empat kartu yang dilayani backend ini:
+
+| Kartu | Endpoint | Isi |
+|---|---|---|
+| Waktu Aktif Hari Ini | `GET /activity/today` | `active_seconds` + `target_minutes` + `progress_percent` |
+| Jam Paling Produktif | `GET /activity/rhythm` | `productive_window` (2–3 jam berurutan skor tertinggi) |
+| Jam Rawan Gangguan | `GET /activity/rhythm` | `distraction_window` (rasio pindah tab per menit aktif) |
+| Sesi Terpanjang Tanpa Gangguan | `GET /activity/today` | `longest_undistracted_session` (rekor 30 hari) |
+
+#### Mulai sesi
+
+```http
+POST /api/v1/activity/sessions/start
+Content-Type: application/json
+
+{}
+```
+
+```json
+{
+  "data": {
+    "session_id": "6a2b1c34-8f9e-4c1d-9a2b-7d5e4f3c2b1a",
+    "session_date": "2026-12-16",
+    "started_at": "2026-12-16T09:12:03Z",
+    "last_seen_at": "2026-12-16T09:12:03Z",
+    "running": true,
+    "resumed": false,
+    "rotated": false,
+    "today": {
+      "status": "siap",
+      "for_date": "2026-12-16",
+      "timezone": "Asia/Jakarta",
+      "data_label": "data_pengguna",
+      "active_seconds": 0,
+      "active_minutes": 0,
+      "sessions": 1,
+      "target_minutes": 120,
+      "progress_percent": 0,
+      "target_reached": false,
+      "open_seconds": 0,
+      "focus_seconds": 0,
+      "tab_switch_count": 0,
+      "distraction_rate": 0,
+      "running_session_id": "6a2b1c34-8f9e-4c1d-9a2b-7d5e4f3c2b1a",
+      "running_since": "2026-12-16T09:12:03Z",
+      "last_seen_at": "2026-12-16T09:12:03Z",
+      "provisional": false,
+      "note": "Waktu aktif dihitung selama tab terlihat dan heartbeat terkirim."
+    }
+  },
+  "error": null
+}
+```
+
+Memanggil `start` lagi pada hari yang sama dalam `ACTIVITY_RESUME_WINDOW` mengembalikan `session_id` yang sama dengan `"resumed": true`.
+
+#### Heartbeat
+
+```http
+POST /api/v1/activity/sessions/heartbeat
+Content-Type: application/json
+
+{
+  "session_id": "6a2b1c34-8f9e-4c1d-9a2b-7d5e4f3c2b1a",
+  "tab_switch_delta": 1
+}
+```
+
+Frontend memanggil ini tiap 30–60 detik selama tab terlihat. `active_seconds` bertambah sesuai jarak antar-heartbeat (maksimal `ACTIVITY_HEARTBEAT_TIMEOUT`). `rotated: true` berarti jeda terlalu panjang: sesi lama ditutup dan `session_id` pada response adalah sesi baru yang harus dipakai untuk heartbeat berikutnya.
+
+#### Tutup sesi
+
+```http
+POST /api/v1/activity/sessions/stop
+Content-Type: application/json
+
+{ "session_id": "6a2b1c34-8f9e-4c1d-9a2b-7d5e4f3c2b1a" }
+```
+
+Response memakai bentuk yang sama dengan `start`/`heartbeat`, dengan `"running": false`.
+
+#### Waktu aktif hari ini
+
+```http
+GET /api/v1/activity/today
+```
+
+```json
+{
+  "data": {
+    "status": "siap",
+    "for_date": "2026-12-16",
+    "timezone": "Asia/Jakarta",
+    "data_label": "data_pengguna",
+    "active_seconds": 8130,
+    "active_minutes": 135.5,
+    "sessions": 2,
+    "target_minutes": 120,
+    "progress_percent": 100,
+    "target_reached": true,
+    "open_seconds": 8130,
+    "focus_seconds": 5400,
+    "focus_ratio": 66.4,
+    "tab_switch_count": 11,
+    "distraction_rate": 4.9,
+    "longest_undistracted_session": {
+      "session_id": "0b9f7d21-3c4a-4e8b-9f11-2a3b4c5d6e7f",
+      "session_date": "2026-12-14",
+      "started_at": "2026-12-14T09:02:00Z",
+      "ended_at": "2026-12-14T09:44:00Z",
+      "duration_seconds": 2520,
+      "still_running": false
+    },
+    "provisional": false,
+    "note": "Target waktu aktif hari ini tercapai."
+  },
+  "error": null
+}
+```
+
+`focus_seconds` adalah irisan waktu aktif dengan sesi Focus Room (dihitung per jam, tidak pernah melebihi `open_seconds`). `distraction_rate` = pindah tab per jam aktif.
+
+#### Peta ritme
+
+```http
+GET /api/v1/activity/rhythm?days=7
+```
+
+```json
+{
+  "data": {
+    "status": "mengumpulkan_data",
+    "for_date": "2026-12-16",
+    "range_days": 7,
+    "from_date": "2026-12-10",
+    "to_date": "2026-12-16",
+    "timezone": "Asia/Jakarta",
+    "data_label": "data_pengguna",
+    "days_with_data": 2,
+    "days_needed": 5,
+    "min_days": 7,
+    "provisional": true,
+    "confidence": "rendah",
+    "note": "Lagi ngumpulin data (hari ke-2 dari 7). Jam produktif dan jam rawan masih sementara.",
+    "active_seconds": 16200,
+    "tab_switch_count": 14,
+    "distraction_rate": 3.1,
+    "peak_hour": 9,
+    "productive_window": {
+      "start_hour": 9,
+      "end_hour": 11,
+      "start": "09:00",
+      "end": "11:00",
+      "label": "09:00–11:00",
+      "hours": [9, 10],
+      "avg_score": 82.5,
+      "active_minutes": 51.3,
+      "provisional": true
+    },
+    "distraction_window": {
+      "start_hour": 14,
+      "end_hour": 15,
+      "start": "14:00",
+      "end": "15:00",
+      "label": "14:00–15:00",
+      "hours": [14],
+      "avg_score": 31.2,
+      "active_minutes": 42.0,
+      "distraction_rate_per_hour": 17.1,
+      "provisional": true
+    },
+    "hours": [
+      {
+        "hour": 9,
+        "label": "09:00",
+        "score": 86.4,
+        "zone": "produktif",
+        "has_data": true,
+        "active_seconds": 3420,
+        "active_minutes": 57.0,
+        "tab_switch_count": 1,
+        "avg_tab_switch": 0.5,
+        "completed_events": 1,
+        "focus_minutes": 25.0,
+        "active_days": 2
+      }
+    ],
+    "trend": {
+      "today_avg_score": 71.2,
+      "last_7_days_avg_score": 64.8,
+      "delta_percent": 9.9,
+      "direction": "naik"
+    },
+    "explainer": {
+      "method": "Skor 0–100 per jam dari agregat aktivitas; window dipilih dari 2–3 jam berurutan terbaik.",
+      "weights": { "durasi_aktif": 40, "stabilitas": 30, "penyelesaian": 20, "konsistensi": 10 },
+      "zones": [
+        { "code": "produktif", "label": "Jam Produktif", "range": "75–100" },
+        { "code": "stabil", "label": "Normal / Stabil", "range": "45–74" },
+        { "code": "lesu", "label": "Jam Lesu", "range": "1–44" },
+        { "code": "istirahat", "label": "Istirahat / Belum ada data", "range": "0" }
+      ],
+      "features_used": ["active_seconds", "tab_switch_count", "focus_session_completed", "task_completed"],
+      "note": "Skor tiap jam menggabungkan durasi aktif (40%), stabilitas tab (30%), penyelesaian sesi/tugas (20%), dan konsistensi (10%). Di bawah 7 hari data, jam produktif dan jam rawan masih sementara."
+    },
+    "disclaimer": "Bukan diagnosis medis. Peta ritme dihitung dari agregat durasi aktif dan pindah tab di web, bukan penilaian klinis."
+  },
+  "error": null
+}
+```
+
+`hours` selalu berisi 24 entri (jam 0–23) agar heatmap frontend tidak perlu mengisi sendiri; jam tanpa aktivitas berzona `istirahat` dengan `has_data: false`.
+
 ---
 
 ## 6. Kontrak response & kode error
@@ -1455,9 +1702,10 @@ Detail internal database/stack trace **tidak pernah** dikirim ke klien.
 - Skema dipindahkan menjadi `migrations/0001_init.sql`; seed menjadi `migrations/0002_seed_reference.sql` (idempoten).
 - Runner membuat tabel `schema_migrations (version, applied_at)`.
 - **Baseline otomatis:** bila database sudah punya tabel `users` tetapi `schema_migrations` kosong (kondisi database lokal saat ini), semua migrasi ditandai sudah diterapkan agar tidak error “table already exists”.
-- Untuk database baru (mis. `mindscape_test` atau production), `0001` dan `0002` benar-benar dijalankan. Ini sudah diverifikasi lewat integration test.
+- Untuk database baru (mis. `mindscape_test` atau production), `0001`, `0002`, dan `0003` benar-benar dijalankan. Ini sudah diverifikasi lewat integration test.
+- `0003_activity_tracking.sql` membuat `activity_sessions`, `activity_hourly`, index `idx_activity_sessions_user_date`, unique partial index `idx_activity_sessions_one_open`, trigger `updated_at`, dan memperbarui `purge_user_data` agar data activity ikut terhapus. `schema.sql` memuat definisi yang sama sehingga instalasi manual tidak tertinggal.
 
-Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`feature_baselines`, `daily_summary`, `daily_conditions`, `condition_labels`, `focus_clusters`, `focus_sessions`, `coach_messages`, `safety_events`) sudah tersedia di `schema.sql`. Phase 5 dan Phase 6 hanya membaca/mengisi tabel yang sebelumnya kosong pada akun non-demo. Phase 7 memakai `focus_clusters` yang sudah ada (`silhouette NUMERIC(4,3)`, `peak_hours SMALLINT[]`, `centroid JSONB`) untuk menyimpan snapshot K-Means aktif; metadata explainer disimpan di `centroid` dan tidak pernah dikirim mentah ke klien. Phase 8 memakai `coach_messages` sebagaimana adanya (`kind`, `role`, `content`, `input_summary`, `model`, `latency_ms`, `fallback_used`). Phase 9 memakai `safety_events` (`trigger_type`, `matched_rule`, `severity`, `help_shown_at`, `acknowledged_at`) tanpa mengubah skema; `matched_rule` hanya berisi nama aturan. Phase 10 tidak menambah skema: penghapusan data memakai cascade yang sudah ada. Phase 11 juga tidak menambah skema: `forecasts` dipakai dengan `ReplaceDay`, sedangkan quest memakai `quests`, `quest_conditions`, `quest_log`, dan `bandit_arms` yang sudah ada; laporan mingguan hanya membaca agregat.
+Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`feature_baselines`, `daily_summary`, `daily_conditions`, `condition_labels`, `focus_clusters`, `focus_sessions`, `coach_messages`, `safety_events`) sudah tersedia di `schema.sql`. Phase 5 dan Phase 6 hanya membaca/mengisi tabel yang sebelumnya kosong pada akun non-demo. Phase 7 memakai `focus_clusters` yang sudah ada (`silhouette NUMERIC(4,3)`, `peak_hours SMALLINT[]`, `centroid JSONB`) untuk menyimpan snapshot K-Means aktif; metadata explainer disimpan di `centroid` dan tidak pernah dikirim mentah ke klien. Phase 8 memakai `coach_messages` sebagaimana adanya (`kind`, `role`, `content`, `input_summary`, `model`, `latency_ms`, `fallback_used`). Phase 9 memakai `safety_events` (`trigger_type`, `matched_rule`, `severity`, `help_shown_at`, `acknowledged_at`) tanpa mengubah skema; `matched_rule` hanya berisi nama aturan. Phase 10 tidak menambah skema: penghapusan data memakai cascade yang sudah ada. Phase 11 juga tidak menambah skema: `forecasts` dipakai dengan `ReplaceDay`, sedangkan quest memakai `quests`, `quest_conditions`, `quest_log`, dan `bandit_arms` yang sudah ada; laporan mingguan hanya membaca agregat. Phase 12 menambah `activity_sessions` dan `activity_hourly` lewat `0003_activity_tracking.sql`.
 
 ---
 
@@ -1579,9 +1827,14 @@ utils        ok
 ### Integration test (PostgreSQL 18.6, database `mindscape_test`)
 
 ```text
-=== RUN   TestAuthConsentFlow
+=== RUN   TestActivityTrackingFlow
 Migrasi: menerapkan 0001_init.sql
 Migrasi: menerapkan 0002_seed_reference.sql
+Migrasi: menerapkan 0003_activity_tracking.sql
+--- PASS: TestActivityTrackingFlow (0.28s)
+=== RUN   TestActivityHeartbeatRotation
+--- PASS: TestActivityHeartbeatRotation (0.09s)
+=== RUN   TestAuthConsentFlow
 --- PASS: TestAuthConsentFlow (0.25s)
 === RUN   TestBaselineAnomalyFlow
 --- PASS: TestBaselineAnomalyFlow (0.27s)
@@ -1592,20 +1845,56 @@ Migrasi: menerapkan 0002_seed_reference.sql
 === RUN   TestDemoStartAndCleanup
 --- PASS: TestDemoStartAndCleanup (0.11s)
 === RUN   TestFocusDNAFlow
---- PASS: TestFocusDNAFlow (0.60s)
+--- FAIL: TestFocusDNAFlow (0.13s)   # sudah gagal di HEAD sebelum Phase 12
 === RUN   TestWindowIngestFlow
 --- PASS: TestWindowIngestFlow (0.15s)
 === RUN   TestInsightTodayFlow
---- PASS: TestInsightTodayFlow (0.35s)
+--- FAIL: TestInsightTodayFlow (0.16s)   # sudah gagal di HEAD sebelum Phase 12
 === RUN   TestSafetyFlow
 --- PASS: TestSafetyFlow (0.27s)
 === RUN   TestPrivacyFlow
 --- PASS: TestPrivacyFlow (0.35s)
 === RUN   TestPhase11ForecastQuestWeekly
 --- PASS: TestPhase11ForecastQuestWeekly (0.39s)
-PASS
-ok  github.com/ehanz12/BackendMindScape/tests
+FAIL
+FAIL  github.com/ehanz12/BackendMindScape/tests
 ```
+
+> **Catatan jujur:** `TestFocusDNAFlow` dan `TestInsightTodayFlow` **gagal
+> juga pada commit HEAD sebelum Phase 12** (diverifikasi dengan worktree
+> bersih). Keduanya bukan regresi dari fitur activity:
+>
+> - `TestFocusDNAFlow` mengharapkan blok berat pertama mulai `09:00`, tetapi
+>   data demo sintetis menghasilkan jam emas `[11:00]`, sehingga blok berat
+>   jatuh di `11:00`. Mesin Focus DNA dan `/focus-dna` tidak diubah oleh
+>   Phase 12.
+> - `TestInsightTodayFlow` mengharapkan ringkasan yang sudah tersimpan tidak
+>   dihitung ulang, tetapi `ComputedAt` terpicu lebih baru oleh data hari ini.
+>
+> Perbaikan keduanya berada di luar lingkup Phase 12 dan belum dikerjakan agar
+> perubahan tidak mencampur fitur activity dengan tuning Focus DNA/insight.
+> Seluruh test lain — termasuk dua integration test activity — lulus.
+
+`TestActivityTrackingFlow` memverifikasi: `start` membuat sesi (`201`) dan
+`start` kedua melanjutkan sesi yang sama (`resumed`), heartbeat menambah durasi
+secara akumulatif (bukan overwrite), baris `activity_hourly` tersimpan pada
+tanggal & jam lokal yang benar, `open_seconds >= active_seconds`, delta negatif
+ditolak, field `url` ditolak `400 VALIDATION_ERROR` + `details.field`, sesi
+milik user lain `404` dan tidak bocor ke `GET /activity/today`, `stop`
+idempoten serta mengosongkan `running_session_id`, sesi dengan pindah tab tidak
+menjadi rekor "tanpa gangguan", ritme selalu 24 jam dengan status
+`mengumpulkan_data`/`provisional`, query `days` tidak valid (`0`, `31`, `abc`)
+ditolak, sesi lintas tengah malam dipecah (20 menit di jam 23 kemarin + sisa di
+hari ini, sesi lama `end_reason` `day_changed`/`heartbeat_timeout`), data demo
+menghasilkan ritme `siap` dengan jam produktif pagi dan jam rawan sore, `401`
+tanpa auth, `405` metode salah, dan `403 CONSENT_REQUIRED` +
+`details.signal=tab_activity` setelah consent dicabut.
+
+`TestActivityHeartbeatRotation` memverifikasi: jeda 2 menit dengan timeout 30
+detik hanya mencatat 30 detik (jeda tidak dihitung aktif), `rotated: true`,
+sesi baru dibuat, heartbeat ke sesi lama `409`, dan `start` berikutnya menutup
+sesi yang ditinggalkan sehingga tepat satu sesi terbuka (tidak ada sesi
+menggantung).
 
 `TestDemoStartAndCleanup` memverifikasi: response `201` + cookie, tidak ada hash/token di body, statistik 30 hari, data ML lengkap, sesi demo bisa mengakses `/me`, jumlah baris nyata di database, episode stres/burnout tersimpan, maksimal 3 quest/hari, dan cleanup hanya menghapus demo kedaluwarsa.
 
@@ -1840,6 +2129,8 @@ Setiap fase mengikuti prosedur yang sama: implementasi → `gofmt` → `go vet` 
 | Focus cluster | 3 | `jam_emas`, `stabil`, `lesu` |
 | Forecast | 7 | Risiko burnout 7 hari + interval |
 | Quest log | ≤21 | Maksimal 3/hari dengan status beragam |
+| Activity session | 120 | 4 blok/hari (pagi 2 blok panjang & stabil, sore 2 blok pendek & sering pindah tab) |
+| Activity hourly | ±120 | Agregat per jam lokal, konsisten dengan sesi (interval dipecah per jam) |
 | Consent | 6 | Semua sinyal granted agar demo bisa mencoba semua alur |
 
 Episode yang sengaja ditanam:

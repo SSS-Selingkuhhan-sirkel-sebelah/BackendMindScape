@@ -64,6 +64,12 @@ func (s *DemoSeeder) Seed(ctx context.Context, tx *gorm.DB, userID uuid.UUID, ti
 	if err := createInBatches(ctx, tx, data.questLogs); err != nil {
 		return nil, fmt.Errorf("gagal menyisipkan quest log demo: %w", err)
 	}
+	if err := createInBatches(ctx, tx, data.activity); err != nil {
+		return nil, fmt.Errorf("gagal menyisipkan sesi aktivitas demo: %w", err)
+	}
+	if err := createInBatches(ctx, tx, data.hourly); err != nil {
+		return nil, fmt.Errorf("gagal menyisipkan agregat aktivitas demo: %w", err)
+	}
 
 	return data.stats, nil
 }
