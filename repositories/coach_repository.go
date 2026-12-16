@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/ehanz12/BackendMindScape/models/activity"
 	"github.com/ehanz12/BackendMindScape/models/coach"
 	"github.com/ehanz12/BackendMindScape/models/ml"
 	"github.com/ehanz12/BackendMindScape/models/quests"
@@ -62,7 +63,7 @@ func (r *CoachRepository) ThreadMessages(ctx context.Context, userID, threadID u
 	var rows []coach.CoachMessage
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND thread_id = ? AND kind = ?", userID, threadID, coach.CoachMessageChat).
-		Order("created_at DESC").
+		Order("created_at DESC, role ASC").
 		Limit(limit).
 		Find(&rows).Error
 	if err != nil {
@@ -75,12 +76,12 @@ func (r *CoachRepository) ThreadMessages(ctx context.Context, userID, threadID u
 	return rows, nil
 }
 
-// ThreadBelongsToUser memastikan thread tidak bisa diakses user lain.
+// ThreadBelongsToUser memastikan thread chat tidak bisa diakses user lain.
 func (r *CoachRepository) ThreadBelongsToUser(ctx context.Context, userID, threadID uuid.UUID) (bool, error) {
 	var count int64
 	err := r.db.WithContext(ctx).
 		Model(&coach.CoachMessage{}).
-		Where("user_id = ? AND thread_id = ?", userID, threadID).
+		Where("user_id = ? AND thread_id = ? AND kind = ?", userID, threadID, coach.CoachMessageChat).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -168,4 +169,42 @@ func (r *CoachRepository) SluggishHours(ctx context.Context, userID uuid.UUID) (
 		}
 	}
 	return nil, nil
+}
+
+// CoachActivityDayStat memuat total detik aktif pada satu tanggal lokal.
+type CoachActivityDayStat struct {
+	ActivityDate  time.Time
+	ActiveSeconds int64
+}
+
+// RecentSummaries mengambil ringkasan harian dalam rentang tanggal untuk
+// menjawab pertanyaan riwayat/tren/hari tertinggi tanpa menyentuh data mentah.
+func (r *CoachRepository) RecentSummaries(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]ml.DailySummary, error) {
+	var rows []ml.DailySummary
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?",
+			userID, from.Format("2006-01-02"), to.Format("2006-01-02")).
+		Order("summary_date ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
+// BestActivityDay mengambil hari dengan total waktu aktif tertinggi dalam
+// rentang tanggal. Nil bila belum ada aktivitas tercatat.
+func (r *CoachRepository) BestActivityDay(ctx context.Context, userID uuid.UUID, from, to time.Time) (*CoachActivityDayStat, error) {
+	var rows []CoachActivityDayStat
+	err := r.db.WithContext(ctx).
+		Model(&activity.Hourly{}).
+		Select("activity_date, SUM(active_seconds) AS active_seconds").
+		Where("user_id = ? AND activity_date >= ? AND activity_date <= ?",
+			userID, from.Format("2006-01-02"), to.Format("2006-01-02")).
+		Group("activity_date").
+		Having("SUM(active_seconds) > 0").
+		Order("active_seconds DESC, activity_date DESC").
+		Limit(1).
+		Scan(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
 }

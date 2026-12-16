@@ -1,9 +1,13 @@
 package dto
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/services"
+	"github.com/ehanz12/BackendMindScape/utils"
 )
 
 // FocusDNAClusterResponse adalah satu klaster jam pada Focus DNA.
@@ -31,7 +35,7 @@ type FocusDNAScheduleBlockResponse struct {
 type FocusDNAScheduleResponse struct {
 	ForDate string                          `json:"for_date"`
 	Rule    string                          `json:"rule"`
-	Note    string                          `json:"note,omitempty"`
+	Note    string                          `json:"note"`
 	Blocks  []FocusDNAScheduleBlockResponse `json:"blocks"`
 }
 
@@ -157,4 +161,97 @@ func ensureStrings(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+const FocusDNAMaxAcceptedSlots = 24
+
+// FocusDNAAcceptedSchedulePutRequest adalah body PUT /v1/focus-dna/schedule.
+type FocusDNAAcceptedSchedulePutRequest struct {
+	Date          string   `json:"date"`
+	AcceptedSlots []string `json:"accepted_slots"`
+}
+
+func (r *FocusDNAAcceptedSchedulePutRequest) Normalize() {
+	r.Date = strings.TrimSpace(r.Date)
+	for i := range r.AcceptedSlots {
+		r.AcceptedSlots[i] = strings.TrimSpace(r.AcceptedSlots[i])
+	}
+}
+
+func (r *FocusDNAAcceptedSchedulePutRequest) Validate() error {
+	v := utils.NewValidator()
+	v.Required("date", r.Date)
+	if r.Date != "" {
+		if _, err := time.Parse("2006-01-02", r.Date); err != nil {
+			v.Add("date", "format harus YYYY-MM-DD")
+		}
+	}
+	if r.AcceptedSlots == nil {
+		v.Add("accepted_slots", "wajib berupa array")
+		return v.Err()
+	}
+	if len(r.AcceptedSlots) > FocusDNAMaxAcceptedSlots {
+		v.Add("accepted_slots", fmt.Sprintf("maksimal %d slot jadwal", FocusDNAMaxAcceptedSlots))
+		return v.Err()
+	}
+	for i, slot := range r.AcceptedSlots {
+		if !isValidScheduleSlotRange(slot) {
+			v.Add(fmt.Sprintf("accepted_slots[%d]", i), "format harus HH:MM–HH:MM dengan jam akhir lebih besar dari jam mulai")
+		}
+	}
+	return v.Err()
+}
+
+func isValidScheduleSlotRange(slot string) bool {
+	normalized := strings.ReplaceAll(slot, "–", "-")
+	normalized = strings.ReplaceAll(normalized, "—", "-")
+	parts := strings.Split(normalized, "-")
+	if len(parts) != 2 {
+		return false
+	}
+	startMin, okStart := parseClockMinutes(strings.TrimSpace(parts[0]), false)
+	endMin, okEnd := parseClockMinutes(strings.TrimSpace(parts[1]), true)
+	if !okStart || !okEnd {
+		return false
+	}
+	return endMin > startMin
+}
+
+func parseClockMinutes(clock string, allow24 bool) (int, bool) {
+	if len(clock) != 5 || clock[2] != ':' {
+		return 0, false
+	}
+	h, errH := strconv.Atoi(clock[:2])
+	m, errM := strconv.Atoi(clock[3:])
+	if errH != nil || errM != nil || m < 0 || m > 59 {
+		return 0, false
+	}
+	if h == 24 && allow24 && m == 0 {
+		return 24 * 60, true
+	}
+	if h < 0 || h > 23 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+// FocusDNAAcceptedScheduleResponse adalah response GET/PUT /v1/focus-dna/schedule.
+type FocusDNAAcceptedScheduleResponse struct {
+	Date          string     `json:"date"`
+	Status        string     `json:"status"`
+	AcceptedSlots []string   `json:"accepted_slots"`
+	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
+}
+
+func FromFocusDNAAcceptedSchedule(result *services.FocusDNAAcceptedScheduleResult) FocusDNAAcceptedScheduleResponse {
+	out := FocusDNAAcceptedScheduleResponse{
+		Date:          result.Date.Format("2006-01-02"),
+		Status:        result.Status,
+		AcceptedSlots: ensureStrings(result.AcceptedSlots),
+	}
+	if result.UpdatedAt != nil {
+		ts := result.UpdatedAt.UTC()
+		out.UpdatedAt = &ts
+	}
+	return out
 }

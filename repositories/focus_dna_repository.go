@@ -5,9 +5,11 @@ import (
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/models/focus"
+	"github.com/ehanz12/BackendMindScape/models/insights"
 	"github.com/ehanz12/BackendMindScape/models/ml"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // FocusDNARepository menyimpan snapshot K-Means Focus DNA dan membaca data
@@ -101,4 +103,31 @@ func (r *FocusDNARepository) CompletedSessionMinutes(ctx context.Context, userID
 		Limit(50).
 		Pluck("planned_minutes", &minutes).Error
 	return minutes, err
+}
+
+// GetAcceptedSchedule membaca jadwal Focus DNA yang disimpan user pada satu tanggal.
+func (r *FocusDNARepository) GetAcceptedSchedule(ctx context.Context, userID uuid.UUID, forDate time.Time) (*insights.ScheduleSuggestion, error) {
+	var row insights.ScheduleSuggestion
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND for_date = ?", userID, forDate.Format("2006-01-02")).
+		First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// UpsertAcceptedSchedule menyimpan daftar slot jadwal yang disetujui per (user_id, for_date).
+func (r *FocusDNARepository) UpsertAcceptedSchedule(ctx context.Context, row *insights.ScheduleSuggestion) error {
+	return r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "user_id"}, {Name: "for_date"}},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"status", "accepted_slots", "responded_at", "updated_at",
+			}),
+		}).
+		Create(row).Error
 }

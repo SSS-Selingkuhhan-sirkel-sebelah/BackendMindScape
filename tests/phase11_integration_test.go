@@ -254,14 +254,34 @@ func TestPhase11ForecastQuestWeekly(t *testing.T) {
 		t.Fatalf("respond done tidak sesuai: %+v", responded)
 	}
 
-	// Respons done berulang idempoten: pull tidak bertambah.
+	// Done bersifat terminal: selesai ulang ditolak 409, bukan reset ke offered.
 	resp, env = user.do(t, "POST", "/api/v1/quests/"+logID+"/respond", map[string]any{"action": "selesai"})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("respond done ulang = %d body=%s", resp.StatusCode, env.raw)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("respond done ulang = %d body=%s, want 409", resp.StatusCode, env.raw)
 	}
-	env.into(t, &responded)
-	if responded.Bandit.Pulls != 3 {
-		t.Fatalf("done berulang menambah pull: %+v", responded)
+	var doneErr struct {
+		Code string `json:"code"`
+	}
+	env.errorInto(t, &doneErr)
+	if doneErr.Code != "QUEST_COMPLETED" {
+		t.Fatalf("kode done ulang = %q, want QUEST_COMPLETED (body=%s)", doneErr.Code, env.raw)
+	}
+
+	// GET setelah done harus mengembalikan status done yang sama.
+	resp, env = user.do(t, "GET", "/api/v1/quests/today", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("quests today setelah done = %d body=%s", resp.StatusCode, env.raw)
+	}
+	env.into(t, &today)
+	foundDone := false
+	for _, quest := range today.Quests {
+		if quest.LogID == logID {
+			foundDone = quest.Status == "done"
+			break
+		}
+	}
+	if !foundDone {
+		t.Fatalf("GET quests/today tidak mempertahankan status done: %+v", today.Quests)
 	}
 
 	// Status done tidak bisa kembali ke skipped.

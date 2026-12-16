@@ -2033,8 +2033,13 @@ Alpha ditambah reward, beta ditambah `(1 − reward)`. Pull bertambah.
 
 #### Idempotency & terminal state
 
-- Status yang sama berulang → tidak menambah pull.
-- Setelah `done`, aksi lain → `409 QUEST_COMPLETED`.
+- Status **non-terminal** yang sama berulang → tidak menambah pull.
+- `done` bersifat terminal: request pertama `selesai` mengembalikan
+  `status=done`; request `selesai` berikutnya ditolak `409 QUEST_COMPLETED`
+  (tidak pernah reset ke offered/shown), dan `GET /quests/today` tetap
+  mengembalikan `status=done`.
+- Setelah `done`, aksi lain (`mulai`/`nanti`/`lewati`) juga →
+  `409 QUEST_COMPLETED`.
 - Saat safety aktif → `409 SAFETY_ACTIVE`.
 
 #### Dua bentuk endpoint respons

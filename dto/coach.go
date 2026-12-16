@@ -47,9 +47,11 @@ type CoachInputSummaryResponse struct {
 	SleepHours          *float64 `json:"sleep_hours,omitempty"`
 	ForecastRisk        *float64 `json:"forecast_risk,omitempty"`
 	ForecastPeakRisk    *float64 `json:"forecast_peak_risk,omitempty"`
+	ForecastPeakDay     string   `json:"forecast_peak_day,omitempty"`
 	ForecastDirection   string   `json:"forecast_direction,omitempty"`
 	ForecastRiskLevel   string   `json:"forecast_risk_level,omitempty"`
 	GoldenHours         []string `json:"golden_hours,omitempty"`
+	SluggishHours       []string `json:"sluggish_hours,omitempty"`
 	PeakDistraction     string   `json:"peak_distraction,omitempty"`
 	OptimalFocusMinutes *int     `json:"optimal_focus_minutes,omitempty"`
 	ActiveMinutes       *float64 `json:"active_minutes,omitempty"`
@@ -60,10 +62,38 @@ type CoachInputSummaryResponse struct {
 	SessionsToday       *int     `json:"sessions_today,omitempty"`
 	TabSwitchCount      *int32   `json:"tab_switch_count,omitempty"`
 	LongestFocusMinutes *float64 `json:"longest_focus_minutes,omitempty"`
+	ProductiveWindow    string   `json:"productive_window,omitempty"`
+	DistractionWindow   string   `json:"distraction_window,omitempty"`
 	QuestsDone          *int     `json:"quests_done,omitempty"`
 	QuestsTotal         *int     `json:"quests_total,omitempty"`
 	QuestsToday         []string `json:"quests_today,omitempty"`
-	BaselineReady       bool     `json:"baseline_ready"`
+	HistoryDays         int      `json:"history_days,omitempty"`
+	BestFocusDay        string   `json:"best_focus_day,omitempty"`
+	BestFocusScore      *float64 `json:"best_focus_score,omitempty"`
+	LowestFocusDay      string   `json:"lowest_focus_day,omitempty"`
+	LowestFocusScore    *float64 `json:"lowest_focus_score,omitempty"`
+	HighestStressDay    string   `json:"highest_stress_day,omitempty"`
+	HighestStressScore  *float64 `json:"highest_stress_score,omitempty"`
+	LowestStressDay     string   `json:"lowest_stress_day,omitempty"`
+	LowestStressScore   *float64 `json:"lowest_stress_score,omitempty"`
+	BestActiveDay       string   `json:"best_active_day,omitempty"`
+	BestActiveMinutes   *float64 `json:"best_active_minutes,omitempty"`
+	BestSleepDay        string   `json:"best_sleep_day,omitempty"`
+	BestSleepHours      *float64 `json:"best_sleep_hours,omitempty"`
+	LowestSleepDay      string   `json:"lowest_sleep_day,omitempty"`
+	LowestSleepHours    *float64 `json:"lowest_sleep_hours,omitempty"`
+	WeeklyFocusAvg      *float64 `json:"weekly_focus_avg,omitempty"`
+	WeeklyStressAvg     *float64 `json:"weekly_stress_avg,omitempty"`
+	WeeklySleepAvg       *float64 `json:"weekly_sleep_avg,omitempty"`
+	WeeklyMoodAvg        *float64 `json:"weekly_mood_avg,omitempty"`
+	FocusTrendDelta      *float64 `json:"focus_trend_delta,omitempty"`
+	StressTrendDelta     *float64 `json:"stress_trend_delta,omitempty"`
+	YesterdayDay         string   `json:"yesterday_day,omitempty"`
+	YesterdayFocusScore  *float64 `json:"yesterday_focus_score,omitempty"`
+	YesterdayStressScore *float64 `json:"yesterday_stress_score,omitempty"`
+	YesterdaySleepHours  *float64 `json:"yesterday_sleep_hours,omitempty"`
+	YesterdayMoodAvg     *float64 `json:"yesterday_mood_avg,omitempty"`
+	BaselineReady        bool     `json:"baseline_ready"`
 	DataDays            int32    `json:"data_days"`
 }
 
@@ -143,9 +173,11 @@ func FromCoachInputSummary(summary services.CoachInputSummary) CoachInputSummary
 		SleepHours:          summary.SleepHours,
 		ForecastRisk:        summary.ForecastRisk,
 		ForecastPeakRisk:    summary.ForecastPeakRisk,
+		ForecastPeakDay:     summary.ForecastPeakDay,
 		ForecastDirection:   summary.ForecastDirection,
 		ForecastRiskLevel:   summary.ForecastRiskLevel,
 		GoldenHours:         summary.GoldenHours,
+		SluggishHours:       summary.SluggishHours,
 		PeakDistraction:     summary.PeakDistraction,
 		OptimalFocusMinutes: summary.OptimalFocusMinutes,
 		ActiveMinutes:       summary.ActiveMinutes,
@@ -156,10 +188,38 @@ func FromCoachInputSummary(summary services.CoachInputSummary) CoachInputSummary
 		SessionsToday:       summary.SessionsToday,
 		TabSwitchCount:      summary.TabSwitchCount,
 		LongestFocusMinutes: summary.LongestFocusMinutes,
+		ProductiveWindow:    summary.ProductiveWindow,
+		DistractionWindow:   summary.DistractionWindow,
 		QuestsDone:          summary.QuestsDone,
 		QuestsTotal:         summary.QuestsTotal,
 		QuestsToday:         summary.QuestsToday,
-		BaselineReady:       summary.BaselineReady,
+		HistoryDays:         summary.HistoryDays,
+		BestFocusDay:        summary.BestFocusDay,
+		BestFocusScore:      summary.BestFocusScore,
+		LowestFocusDay:      summary.LowestFocusDay,
+		LowestFocusScore:    summary.LowestFocusScore,
+		HighestStressDay:    summary.HighestStressDay,
+		HighestStressScore:  summary.HighestStressScore,
+		LowestStressDay:     summary.LowestStressDay,
+		LowestStressScore:   summary.LowestStressScore,
+		BestActiveDay:       summary.BestActiveDay,
+		BestActiveMinutes:   summary.BestActiveMinutes,
+		BestSleepDay:        summary.BestSleepDay,
+		BestSleepHours:      summary.BestSleepHours,
+		LowestSleepDay:      summary.LowestSleepDay,
+		LowestSleepHours:    summary.LowestSleepHours,
+		WeeklyFocusAvg:      summary.WeeklyFocusAvg,
+		WeeklyStressAvg:     summary.WeeklyStressAvg,
+		WeeklySleepAvg:       summary.WeeklySleepAvg,
+		WeeklyMoodAvg:        summary.WeeklyMoodAvg,
+		FocusTrendDelta:      summary.FocusTrendDelta,
+		StressTrendDelta:     summary.StressTrendDelta,
+		YesterdayDay:         summary.YesterdayDay,
+		YesterdayFocusScore:  summary.YesterdayFocusScore,
+		YesterdayStressScore: summary.YesterdayStressScore,
+		YesterdaySleepHours:  summary.YesterdaySleepHours,
+		YesterdayMoodAvg:     summary.YesterdayMoodAvg,
+		BaselineReady:        summary.BaselineReady,
 		DataDays:            summary.DataDays,
 	}
 }

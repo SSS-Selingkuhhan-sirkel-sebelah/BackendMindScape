@@ -358,7 +358,7 @@ Catatan:
 - `GET /quests/today` mengembalikan maksimal **3 quest**. Bila quest hari ini sudah pernah dibuat, daftar yang sama dikembalikan tanpa membuat baris baru. Saat safety aktif, response `paused_by_safety=true` dan tidak ada quest baru.
 - Pemilihan quest memakai **Thompson Sampling** `Beta(alpha,beta)` per `(user, quest, bucket)` dengan seed deterministik dari `user_id + tanggal + bucket`, lalu satu quest per kondisi terpicu dan sisa slot diisi kandidat terbaik. Penjelasan (`explanation`) memuat kondisi, alpha/beta, sampel, bucket, dan angka ringkasan; tidak ada data mentah.
 - `POST /quests/:id/respond` menggunakan **UUID `quest_log`** (bukan `quests.id`). Aksi yang diterima: `started|later|skipped|done` atau alias `mulai|nanti|lewati|selesai`. `POST /feedback` menerima `{"quest_log_id":"...","action":"..."}` dengan perilaku yang sama.
-- Reward: `done=1.0`, `started=0.40`, `later=0.15`, `skipped=0.0`. Status dan bandit diperbarui dalam satu transaksi; respons dengan status yang sama bersifat idempoten dan tidak menambah `pulls`. Setelah `done`, aksi lain ditolak `409 QUEST_COMPLETED`.
+- Reward: `done=1.0`, `started=0.40`, `later=0.15`, `skipped=0.0`. Status dan bandit diperbarui dalam satu transaksi; untuk status non-terminal yang sama, respons idempoten dan tidak menambah `pulls`. Setelah `done`, **semua** request (termasuk `selesai` ulang) ditolak `409 QUEST_COMPLETED` dan status tetap `done` — tidak pernah kembali ke offered/shown.
 - Saat safety aktif, respons quest ditolak `409 SAFETY_ACTIVE`. Setelah event di-acknowledge, quest kembali tersedia.
 - `GET /reflection/weekly` dihitung saat dibaca dari **7 hari terakhir vs 7 hari sebelumnya** dan tidak memanggil LLM. Status `siap` bila ≥ 4 hari data; `belum_cukup_data` bila < 4; `belum_ada_data` bila kosong. Response selalu memuat **tepat dua** pertanyaan refleksi deterministik.
 - Bila consent `checkin_data` dicabut, laporan menyembunyikan `sleep.average`, `mood_average`, `checkin_days`, dan `sleep_nights_below_6`; metrik stres/fokus serta statistik quest tetap tersedia karena berasal dari `typing_dynamics`.
@@ -1464,7 +1464,7 @@ Content-Type: application/json
 }
 ```
 
-Aksi lain: `started` (reward `0.40`), `later` (`0.15`), `skipped` (`0`). Alias Indonesia diterima. Setelah `done`, aksi lain → `409 QUEST_COMPLETED`. Saat safety aktif → `409 SAFETY_ACTIVE`.
+Aksi lain: `started` (reward `0.40`), `later` (`0.15`), `skipped` (`0`). Alias Indonesia diterima. Setelah `done`, semua aksi termasuk `selesai` ulang → `409 QUEST_COMPLETED`; `GET /quests/today` tetap mengembalikan `status=done`. Saat safety aktif → `409 SAFETY_ACTIVE`.
 
 ### 5.19 Feedback quest
 
@@ -1834,7 +1834,7 @@ Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`featur
 36. **Forecast bukan diagnosis.** `burnout_risk` adalah proyeksi statistik 0–1 dari beban perilaku, dengan rentang yang melebar sesuai horizon. Disclaimer selalu disertakan; tidak ada klaim klinis.
 37. **Quest tidak memakai data mentah.** `GET /quests/today` hanya memakai kondisi harian dan angka ringkasan; `explanation` berisi kondisi, alpha/beta, sampel, bucket, dan skor agregat. Tidak ada catatan atau teks pengguna.
 38. **Safety mendahului quest.** Saat `pause_quests=true`, tidak ada quest baru yang dibuat dan seluruh respons ditolak `409 SAFETY_ACTIVE`. Ini mencegah gamifikasi saat layar bantuan aktif.
-39. **Feedback tidak menghukum.** Maksimal 3 quest/hari, tanpa streak/papan peringkat, dan `skipped` hanya berarti reward 0 (bukan penalti). `done` bersifat terminal; status berulang idempoten agar retry tidak menggeser bandit.
+39. **Feedback tidak menghukum.** Maksimal 3 quest/hari, tanpa streak/papan peringkat, dan `skipped` hanya berarti reward 0 (bukan penalti). `done` bersifat terminal: request `selesai` ulang ditolak `409 QUEST_COMPLETED` dan tidak menggeser bandit; state tetap `done` di `GET /quests/today`.
 40. **Laporan mingguan deterministik.** Dihitung saat dibaca tanpa LLM, hanya memuat agregat, dan memakai masking consent `checkin_data` untuk tidur/mood/check-in. Dua pertanyaan refleksi dibangun dari pola minggu itu, bukan model generatif.
 
 ### Tindakan yang sudah dilakukan pada `.env`
@@ -1989,7 +1989,7 @@ menggantung).
 
 `TestPrivacyFlow` memverifikasi: konfirmasi `HAPUS` wajib (body kosong, nilai salah, dan field `user_id` ditolak `400`), `GET /me/data` menghasilkan `405`, penghapusan tanpa auth `401`, akun + check-in/consent/sesi/coach/safety hilang setelah `DELETE`, cookie `ms_at`/`ms_rt` dibersihkan, access token lama dan refresh token lama tidak valid, user lain tetap utuh beserta consent-nya, dan response tidak membocorkan `user_id`/password.
 
-`TestPhase11ForecastQuestWeekly` memverifikasi: forecast 21 hari menghasilkan `holt_winters`, 7 titik target mulai besok, rentang valid, `drivers` + `backtest_mae` terisi, dan GET ulang tetap 7 baris; laporan mingguan `siap` dengan 7 hari data, ringkasan, dan tepat dua refleksi; quest harian maksimal 3 dengan `coach_text`/`explanation`; feedback `later`, `started`, `done`, idempotensi `done`, dan penolakan `done → skipped`; safety pause + acknowledge; validasi aksi/UUID/metode; isolasi respons user lain `404`; serta pencabutan consent typing memblokir forecast/quest/weekly dengan `403`.
+`TestPhase11ForecastQuestWeekly` memverifikasi: forecast 21 hari menghasilkan `holt_winters`, 7 titik target mulai besok, rentang valid, `drivers` + `backtest_mae` terisi, dan GET ulang tetap 7 baris; laporan mingguan `siap` dengan 7 hari data, ringkasan, dan tepat dua refleksi; quest harian maksimal 3 dengan `coach_text`/`explanation`; feedback `later`, `started`, `done`, `selesai` ulang → `409 QUEST_COMPLETED`, `GET /quests/today` tetap `status=done`, dan penolakan `done → skipped`; safety pause + acknowledge; validasi aksi/UUID/metode; isolasi respons user lain `404`; serta pencabutan consent typing memblokir forecast/quest/weekly dengan `403`.
 
 ### Uji manual dengan server berjalan
 
@@ -2071,7 +2071,8 @@ menggantung).
 | `GET /quests/today` | `200`, maksimal 3 quest, `coach_text` + `explanation` terisi |
 | `GET /quests/today` ulang | `200`, `log_id` sama, tidak ada baris baru |
 | `POST /quests/:id/respond` `mulai`/`nanti`/`lewati`/`selesai` | `200`, status sesuai, `pulls` bertambah sekali |
-| `POST /quests/:id/respond` status sama berulang | `200`, idempoten, `pulls` tidak bertambah |
+| `POST /quests/:id/respond` status non-terminal sama berulang | `200`, idempoten, `pulls` tidak bertambah |
+| `POST /quests/:id/respond` `selesai` ulang setelah `done` | `409 QUEST_COMPLETED`, `GET /quests/today` tetap `status=done` |
 | `POST /quests/:id/respond` setelah `done` dengan aksi lain | `409 QUEST_COMPLETED` |
 | `POST /quests/:id/respond` saat safety aktif | `409 SAFETY_ACTIVE`; `GET /quests/today` mengembalikan `paused_by_safety=true` |
 | `POST /feedback` dengan `quest_log_id` + aksi | `200`, sama dengan respond |
@@ -2848,8 +2849,8 @@ Alur respons (`POST /quests/:id/respond` atau `POST /feedback`):
 
 1. `id` adalah **UUID `quest_log`**, bukan `quests.id`; log harus milik user (`404` bila bukan).
 2. Aksi dinormalisasi (`mulai→started`, `nanti→later`, `lewati→skipped`, `selesai→done`).
-3. Safety aktif → `409 SAFETY_ACTIVE`. Log sudah `done` dan aksi berbeda → `409 QUEST_COMPLETED`.
-4. Status sama dengan sebelumnya → response idempoten, `pulls` tidak bertambah.
+3. Safety aktif → `409 SAFETY_ACTIVE`. Log sudah `done` → `409 QUEST_COMPLETED` untuk **semua** aksi, termasuk `selesai` ulang; state tetap `done`.
+4. Status non-terminal sama dengan sebelumnya → response idempoten, `pulls` tidak bertambah.
 5. Reward: `done=1.0`, `started=0.40`, `later=0.15`, `skipped=0.0`.
 6. Dalam satu transaksi: `quest_log.status/responded_at/reward` diperbarui dan `bandit_arms.alpha/beta/pulls` di-upsert (`ON CONFLICT` menambah reward).
 
@@ -2963,7 +2964,7 @@ Alur respons (`POST /quests/:id/respond` atau `POST /feedback`):
 - [x] Quest: `GET /v1/quests/today` maksimal 3 quest, idempoten, dan `paused_by_safety` saat safety aktif.
 - [x] Quest: pemilihan Thompson Sampling deterministik, satu quest per kondisi, sisa slot diisi kandidat terbaik.
 - [x] Quest: `POST /quests/:id/respond` + `POST /feedback` memakai UUID `quest_log`, mendukung alias Indonesia.
-- [x] Quest: reward `done`/`started`/`later`/`skipped` memperbarui bandit atomik; status berulang idempoten.
+- [x] Quest: reward `done`/`started`/`later`/`skipped` memperbarui bandit atomik; status non-terminal berulang idempoten.
 - [x] Quest: `done` terminal (`409 QUEST_COMPLETED`), safety aktif (`409 SAFETY_ACTIVE`), isolasi user lain `404`.
 - [x] Quest: `coach_text` + `explanation` tersedia tanpa data mentah; katalog global tidak diubah.
 - [x] Weekly: `GET /v1/reflection/weekly` menghitung 7 hari vs 7 hari sebelumnya tanpa LLM.

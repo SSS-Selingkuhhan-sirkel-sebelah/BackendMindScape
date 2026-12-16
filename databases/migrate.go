@@ -71,21 +71,34 @@ func Migrate(ctx context.Context, cfg *config.Config) error {
 	}
 
 	// Baseline untuk database yang sudah dibuat manual dengan schema.sql.
+	// Hanya menandai migrasi yang objek utamanya memang sudah ada agar migrasi
+	// baru (mis. 0004_...) tetap dieksekusi pada database lama.
 	if len(applied) == 0 {
-		var hasUsers bool
-		if err := conn.QueryRow(ctx, `SELECT to_regclass('public.users') IS NOT NULL`).Scan(&hasUsers); err != nil {
+		var hasUsers, hasActivity, hasFocusNotes bool
+		if err := conn.QueryRow(ctx, `
+			SELECT
+				to_regclass('public.users') IS NOT NULL,
+				to_regclass('public.activity_sessions') IS NOT NULL,
+				to_regclass('public.focus_notes') IS NOT NULL
+		`).Scan(&hasUsers, &hasActivity, &hasFocusNotes); err != nil {
 			return err
 		}
 		if hasUsers {
-			log.Println("Migrasi: database sudah memiliki tabel, menandai migrasi awal sebagai applied (baseline)")
+			log.Println("Migrasi: database sudah memiliki tabel awal, menyelaraskan baseline migrasi")
 			for _, f := range files {
+				alreadyPresent := strings.HasPrefix(f, "0001_") || strings.HasPrefix(f, "0002_") ||
+					(strings.HasPrefix(f, "0003_") && hasActivity) ||
+					(strings.HasPrefix(f, "0004_") && hasFocusNotes)
+				if !alreadyPresent {
+					continue
+				}
 				if _, err := conn.Exec(ctx,
 					`INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`,
 					f); err != nil {
 					return err
 				}
+				applied[f] = true
 			}
-			return nil
 		}
 	}
 

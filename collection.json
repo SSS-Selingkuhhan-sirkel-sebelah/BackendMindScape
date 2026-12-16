@@ -391,8 +391,8 @@
                   "",
                   "const body = pm.response.json() || {};",
                   "const signals = (body.data && body.data.available_signals) || [];",
-                  "pm.test(\"Enam sinyal tersedia\", function () {",
-                  "  pm.expect(signals.length).to.eql(6);",
+                  "pm.test(\"Tujuh sinyal tersedia\", function () {",
+                  "  pm.expect(signals.length).to.eql(7);",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -940,7 +940,7 @@
                 "respond"
               ]
             },
-            "description": "Menandai quest pertama sebagai sudah dimulai.\n\nAksi yang diterima: `started`/`mulai`, `later`/`nanti`,\n`skipped`/`lewati`, `done`/`selesai`.\n\n- Reward: done 1.0, started 0.40, later 0.15, skipped 0.\n- `done` bersifat terminal; aksi lain setelahnya → `409 QUEST_COMPLETED`.\n- Safety aktif → `409 SAFETY_ACTIVE`.\n- Status yang sama berulang idempoten (tidak menambah pull bandit).",
+            "description": "Menandai quest pertama sebagai sudah dimulai.\n\nAksi yang diterima: `started`/`mulai`, `later`/`nanti`,\n`skipped`/`lewati`, `done`/`selesai`.\n\n- Reward: done 1.0, started 0.40, later 0.15, skipped 0.\n- `done` bersifat terminal: response pertama `status=done`; request `selesai`\n  berikutnya → `409 QUEST_COMPLETED` (bukan reset ke offered/shown), dan\n  `GET /quests/today` tetap `status=done`.\n- Aksi lain setelah `done` juga → `409 QUEST_COMPLETED`.\n- Safety aktif → `409 SAFETY_ACTIVE`.\n- Status non-terminal yang sama berulang idempoten (tidak menambah pull bandit).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"action\": \"mulai\"\n}",

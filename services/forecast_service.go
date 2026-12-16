@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/models/ml"
@@ -55,23 +56,32 @@ type ForecastSummary struct {
 	RiskLevel   string    `json:"risk_level"`
 }
 
+// ForecastPreventionStep adalah satu langkah pencegahan berbasis driver/summary
+// pada GET /v1/forecast (tanpa catatan pribadi atau skor karangan).
+type ForecastPreventionStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
 // ForecastResult adalah payload GET /v1/forecast.
 type ForecastResult struct {
-	Status       string
-	GeneratedOn  time.Time
-	Method       ml.ForecastMethod
-	DataDays     int
-	DaysNeeded   int
-	HorizonDays  int
-	WindowDays   int
-	Summary      *ForecastSummary
-	Feedback     *ForecastFeedback
-	Drivers      []ForecastDriver
-	Points       []ForecastPoint
-	ResidualStd  float64
-	BacktestMAE  *float64
-	BacktestDays int
-	Disclaimer   string
+	Status          string
+	GeneratedOn     time.Time
+	Method          ml.ForecastMethod
+	DataDays        int
+	DaysNeeded      int
+	HorizonDays     int
+	WindowDays      int
+	Summary         *ForecastSummary
+	Feedback        *ForecastFeedback
+	Drivers         []ForecastDriver
+	PreventionSteps []ForecastPreventionStep
+	Points          []ForecastPoint
+	ResidualStd     float64
+	BacktestMAE     *float64
+	BacktestDays    int
+	Disclaimer      string
 }
 
 // ForecastService memproyeksikan risiko burnout dari ringkasan harian.
@@ -103,14 +113,15 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 	}
 
 	result := &ForecastResult{
-		Status:      ForecastStatusNoData,
-		GeneratedOn: today,
-		HorizonDays: forecastHorizon,
-		WindowDays:  forecastWindowDays,
-		Drivers:     []ForecastDriver{},
-		Points:      []ForecastPoint{},
-		Disclaimer:  ForecastDisclaimer,
-		DaysNeeded:  forecastMinLinear,
+		Status:          ForecastStatusNoData,
+		GeneratedOn:     today,
+		HorizonDays:     forecastHorizon,
+		WindowDays:      forecastWindowDays,
+		Drivers:         []ForecastDriver{},
+		PreventionSteps: []ForecastPreventionStep{},
+		Points:          []ForecastPoint{},
+		Disclaimer:      ForecastDisclaimer,
+		DaysNeeded:      forecastMinLinear,
 	}
 
 	samples := make([]forecastSample, 0, len(summaries))
@@ -137,6 +148,7 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 		result.Status = ForecastStatusInsufficient
 		result.DaysNeeded = forecastMinLinear - len(samples)
 		result.Feedback = buildForecastFeedback(availableDays, len(samples), summaries, mask.checkin)
+		result.PreventionSteps = buildForecastPreventionSteps(result.Drivers, nil)
 		if err := s.repo.ReplaceDay(ctx, in.UserID, today, nil); err != nil {
 			return nil, utils.Internal(err)
 		}
@@ -152,6 +164,7 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 		result.Status = ForecastStatusInsufficient
 		result.DaysNeeded = forecastMinLinear - len(samples)
 		result.Feedback = buildForecastFeedback(availableDays, len(samples), summaries, mask.checkin)
+		result.PreventionSteps = buildForecastPreventionSteps(result.Drivers, nil)
 		return result, nil
 	}
 	if len(computation.Points) > forecastHorizon {
@@ -170,6 +183,7 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 	result.BacktestMAE = computation.BacktestMAE
 	result.BacktestDays = computation.BacktestDays
 	result.Summary = summarizeForecast(computation.Points)
+	result.PreventionSteps = buildForecastPreventionSteps(result.Drivers, result.Summary)
 
 	rows, err := forecastRows(in.UserID, today, computation, result.Drivers)
 	if err != nil {
@@ -371,6 +385,85 @@ func buildForecastDrivers(summaries []ml.DailySummary, includeSleep bool) []Fore
 		drivers = append(drivers, driver)
 	}
 	return drivers
+}
+
+// buildForecastPreventionSteps menyusun maksimal 3 langkah pencegahan konkret
+// dari driver rata-rata 7 hari dan ringkasan proyeksi (tanpa LLM).
+func buildForecastPreventionSteps(drivers []ForecastDriver, summary *ForecastSummary) []ForecastPreventionStep {
+	if len(drivers) == 0 && summary == nil {
+		return []ForecastPreventionStep{}
+	}
+
+	byFactor := make(map[string]ForecastDriver, len(drivers))
+	for _, d := range drivers {
+		byFactor[d.Factor] = d
+	}
+
+	raw := make([]ForecastPreventionStep, 0, 4)
+	add := func(title, reason string) {
+		if len(raw) >= 3 {
+			return
+		}
+		raw = append(raw, ForecastPreventionStep{
+			ID:     fmt.Sprintf("p-%d", len(raw)+1),
+			Title:  title,
+			Reason: reason,
+		})
+	}
+
+	if sleep, ok := byFactor["sleep_hours"]; ok && sleep.Value < 7.5 {
+		deficit := roundTo(7.5-sleep.Value, 1)
+		if deficit >= 0.3 {
+			add(
+				"Matikan layar 30 menit sebelum tidur",
+				fmt.Sprintf("Defisit tidur %s jam (rata-rata %s jam)", formatIndonesianDecimal(deficit), formatIndonesianDecimal(sleep.Value)),
+			)
+		}
+	}
+
+	if stress, ok := byFactor["stress_score"]; ok && (stress.Value >= 55 || stress.Direction == "naik") {
+		reason := fmt.Sprintf("Stres rata-rata %s/100", formatIndonesianDecimal(roundTo(stress.Value, 1)))
+		if stress.Delta != nil && *stress.Delta >= 2.0 {
+			reason += fmt.Sprintf(" (+%s poin dari minggu sebelumnya)", formatIndonesianDecimal(roundTo(*stress.Delta, 1)))
+		}
+		add("Sisihkan jeda napas pelan 3 menit di sela tugas padat", reason)
+	}
+
+	if focus, ok := byFactor["focus_score"]; ok && (focus.Value < 55 || focus.Direction == "turun") {
+		reason := fmt.Sprintf("Fokus rata-rata %s/100", formatIndonesianDecimal(roundTo(focus.Value, 1)))
+		if focus.Delta != nil && *focus.Delta <= -2.0 {
+			reason += fmt.Sprintf(" (%s poin dari minggu sebelumnya)", formatIndonesianDecimal(roundTo(*focus.Delta, 1)))
+		}
+		add("Tempatkan 1 tugas berat di jam emas pagi tanpa pindah tab", reason)
+	}
+
+	if mood, ok := byFactor["mood_avg"]; ok && len(raw) < 3 && (mood.Value < 3.2 || mood.Direction == "turun") {
+		add(
+			"Tulis 3 hal yang membebani atau hubungi 1 orang yang nyaman",
+			fmt.Sprintf("Mood rata-rata %s/5 dalam 7 hari terakhir", formatIndonesianDecimal(roundTo(mood.Value, 1))),
+		)
+	}
+
+	if summary != nil && len(raw) < 3 && (summary.Direction == "naik" || summary.RiskLevel == "tinggi" || summary.RiskLevel == "sedang") {
+		add(
+			"Kurangi 1 beban non-prioritas menjelang hari puncak risiko",
+			fmt.Sprintf("Puncak proyeksi risiko level %s pada %s", summary.RiskLevel, summary.PeakDate.Format("2006-01-02")),
+		)
+	}
+
+	if len(raw) == 0 {
+		reason := "Tren beban harianmu saat ini terpantau stabil"
+		if stress, ok := byFactor["stress_score"]; ok {
+			reason = fmt.Sprintf("Stres rata-rata %s/100 dalam rentang terkendali", formatIndonesianDecimal(roundTo(stress.Value, 1)))
+		}
+		add("Pertahankan jam tidur dan jeda singkat antar blok fokus", reason)
+	}
+
+	return raw
+}
+
+func formatIndonesianDecimal(value float64) string {
+	return strings.ReplaceAll(formatMetric(value), ".", ",")
 }
 
 func summarizeForecast(points []ForecastPoint) *ForecastSummary {

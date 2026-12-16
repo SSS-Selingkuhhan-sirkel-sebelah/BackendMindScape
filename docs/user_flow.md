@@ -1061,8 +1061,9 @@ Aturan:
 - `:id` adalah UUID `quest_log`; bukan `quests.id`.
 - Log harus milik user (`404` bila bukan).
 - Safety aktif → `409 SAFETY_ACTIVE`.
-- Setelah `done`, aksi lain → `409 QUEST_COMPLETED`.
-- Status yang sama berulang → idempoten, `pulls` tidak bertambah.
+- `done` bersifat terminal. Request pertama `selesai` mengembalikan `status=done`; request `selesai` berikutnya → `409 QUEST_COMPLETED` (bukan reset ke offered/shown), dan `GET /quests/today` tetap mengembalikan `status=done`.
+- Setelah `done`, aksi lain (`mulai`/`nanti`/`lewati`) juga → `409 QUEST_COMPLETED`.
+- Status **non-terminal** yang sama berulang → idempoten, `pulls` tidak bertambah.
 - Status dan bandit diperbarui dalam satu transaksi.
 
 ### 13.3 State quest
@@ -1072,7 +1073,7 @@ stateDiagram-v2
     [*] --> Terbuka: GET /quests/today
     Terbuka --> Terbuka: mulai/nanti/lewati (status berubah)
     Terbuka --> Selesai: selesai/done
-    Selesai --> Selesai: selesai/done (idempoten)
+    Selesai --> Selesai: selesai/done ulang → 409 QUEST_COMPLETED
     Selesai --> [*]
 ```
 
@@ -1409,7 +1410,7 @@ dengan `details.signal`.
 3. **Focus DNA**: butuh ≥ 3 hari aktif dalam 30 hari (dan ≥ 2 jam berbeda); snapshot dihitung ulang saat data/consent berubah.
 4. **Forecast**: < 7 hari skor `belum_cukup_data` + `feedback`; 7–13 linear; ≥ 14 Holt-Winters. Target selalu 7 hari ke depan dari `generated_on`.
 5. **Weekly**: < 4 hari `belum_cukup_data`; 0 hari `belum_ada_data`.
-6. **Quest**: maksimal 3/hari; idempoten; `done` terminal; status sama tidak menambah pull.
+6. **Quest**: maksimal 3/hari; `done` terminal (`selesai` ulang → `409 QUEST_COMPLETED`, state tetap `done`); status non-terminal yang sama tidak menambah pull.
 7. **Safety**: aktif sampai di-acknowledge; `mood_streak` didedupe per hari referensi.
 8. **Timezone**: tanggal lokal user menentukan “hari ini”, `checkin_date`, `issued_date`, periode weekly, dan target forecast.
 9. **Access token expired**: refresh sekali, retry; jangan loop refresh.

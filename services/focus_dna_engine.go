@@ -790,7 +790,7 @@ func buildFocusDNASchedule(
 	}
 
 	date := today
-	note := ""
+	note := "Jadwal disusun dari sisa jam aktif hari ini dengan memprioritaskan tugas berat di jam emasmu."
 	candidateHours := remainingHours(hourLabel, today, localNow)
 	if !goldenRemaining {
 		date = today.AddDate(0, 0, 1)

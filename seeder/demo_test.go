@@ -50,8 +50,8 @@ func TestBuildDemoData(t *testing.T) {
 	if len(data.baselines) != 6 {
 		t.Errorf("baselines = %d, want 6", len(data.baselines))
 	}
-	if len(data.consents) != 6 {
-		t.Errorf("consents = %d, want 6", len(data.consents))
+	if len(data.consents) != 7 {
+		t.Errorf("consents = %d, want 7", len(data.consents))
 	}
 	if len(data.clusters) != 3 {
 		t.Errorf("clusters = %d, want 3", len(data.clusters))

@@ -96,7 +96,7 @@ func TestDemoStartAndCleanup(t *testing.T) {
 		t.Fatalf("feature windows = %d, want 116..120", body.Demo.FeatureWindows)
 	}
 	if body.Demo.FeatureBaselines != 6 || body.Demo.FocusClusters != 3 ||
-		body.Demo.Forecasts != 7 || body.Demo.QuestLogs == 0 || body.Demo.Consents != 6 {
+		body.Demo.Forecasts != 7 || body.Demo.QuestLogs == 0 || body.Demo.Consents != 7 {
 		t.Fatalf("data ML/intervensi demo tidak lengkap: %+v", body.Demo)
 	}
 	if !body.Demo.BaselineReady || body.Demo.LatestStressScore <= 50 {
@@ -131,7 +131,7 @@ func TestDemoStartAndCleanup(t *testing.T) {
 	assertCount(t, db, &ml.FocusCluster{}, demoID, 3, "focus clusters")
 	assertCount(t, db, &ml.Forecast{}, demoID, 7, "forecasts")
 	assertCount(t, db, &quests.QuestLog{}, demoID, int64(body.Demo.QuestLogs), "quest logs")
-	assertCount(t, db, &users.Consent{}, demoID, 6, "consents")
+	assertCount(t, db, &users.Consent{}, demoID, 7, "consents")
 
 	var latest ml.DailySummary
 	if err := db.Where("user_id = ?", demoID).Order("summary_date DESC").First(&latest).Error; err != nil {

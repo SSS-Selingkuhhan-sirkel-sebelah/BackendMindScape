@@ -57,7 +57,8 @@ func isKnownSignal(signal users.ConsentSignal) bool {
 		users.ConsentSignalIdleActivity,
 		users.ConsentSignalScrollActivity,
 		users.ConsentSignalCheckinData,
-		users.ConsentSignalCoachLLM:
+		users.ConsentSignalCoachLLM,
+		users.ConsentSignalFocusNotes:
 		return true
 	default:
 		return false

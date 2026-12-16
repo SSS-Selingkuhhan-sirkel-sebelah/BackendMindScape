@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/models/focus"
+	"github.com/ehanz12/BackendMindScape/models/insights"
 	"github.com/ehanz12/BackendMindScape/models/ml"
 	"github.com/ehanz12/BackendMindScape/repositories"
 	"github.com/ehanz12/BackendMindScape/utils"
@@ -85,6 +87,29 @@ type FocusDNAResult struct {
 	Disclaimer          string
 }
 
+// FocusDNAAcceptedScheduleGetInput adalah input GET /v1/focus-dna/schedule.
+type FocusDNAAcceptedScheduleGetInput struct {
+	UserID   uuid.UUID
+	Timezone string
+	Date     string
+}
+
+// FocusDNAAcceptedSchedulePutInput adalah input PUT /v1/focus-dna/schedule.
+type FocusDNAAcceptedSchedulePutInput struct {
+	UserID        uuid.UUID
+	Timezone      string
+	Date          string
+	AcceptedSlots []string
+}
+
+// FocusDNAAcceptedScheduleResult adalah payload accepted schedule Focus DNA.
+type FocusDNAAcceptedScheduleResult struct {
+	Date          time.Time
+	Status        string
+	AcceptedSlots []string
+	UpdatedAt     *time.Time
+}
+
 // FocusDNAService menghitung dan menyajikan Focus DNA (F9).
 type FocusDNAService struct {
 	repo     *repositories.FocusDNARepository
@@ -140,6 +165,118 @@ func (s *FocusDNAService) Get(ctx context.Context, in FocusDNAInput) (*FocusDNAR
 	}
 
 	return s.fromStored(clusters, loc, now, in.IsDemo)
+}
+
+func (s *FocusDNAService) resolveScheduleDate(rawDate, timezone string) (time.Time, error) {
+	trimmed := strings.TrimSpace(rawDate)
+	if trimmed == "" {
+		loc := locationOrDefault(timezone)
+		return localDate(time.Now().UTC(), loc), nil
+	}
+	parsed, err := time.Parse("2006-01-02", trimmed)
+	if err != nil {
+		return time.Time{}, utils.BadRequest(utils.CodeValidation, "Parameter date harus berformat YYYY-MM-DD")
+	}
+	return dateOnlyUTC(parsed), nil
+}
+
+// GetAcceptedSchedule membaca slot jadwal Focus DNA yang diterima user pada satu tanggal.
+func (s *FocusDNAService) GetAcceptedSchedule(
+	ctx context.Context,
+	in FocusDNAAcceptedScheduleGetInput,
+) (*FocusDNAAcceptedScheduleResult, error) {
+	if _, err := loadConsentMask(ctx, s.consents, in.UserID); err != nil {
+		return nil, err
+	}
+	forDate, err := s.resolveScheduleDate(in.Date, in.Timezone)
+	if err != nil {
+		return nil, err
+	}
+
+	row, err := s.repo.GetAcceptedSchedule(ctx, in.UserID, forDate)
+	if err != nil {
+		return nil, utils.Internal(err)
+	}
+	if row == nil {
+		return &FocusDNAAcceptedScheduleResult{
+			Date:          forDate,
+			Status:        "none",
+			AcceptedSlots: []string{},
+		}, nil
+	}
+
+	var slots []string
+	if len(row.AcceptedSlots) > 0 {
+		if err := json.Unmarshal(row.AcceptedSlots, &slots); err != nil {
+			slots = []string{}
+		}
+	}
+	if slots == nil {
+		slots = []string{}
+	}
+	updatedAt := row.UpdatedAt.UTC()
+	return &FocusDNAAcceptedScheduleResult{
+		Date:          forDate,
+		Status:        string(row.Status),
+		AcceptedSlots: slots,
+		UpdatedAt:     &updatedAt,
+	}, nil
+}
+
+// PutAcceptedSchedule menyimpan daftar slot jadwal Focus DNA yang disetujui user.
+func (s *FocusDNAService) PutAcceptedSchedule(
+	ctx context.Context,
+	in FocusDNAAcceptedSchedulePutInput,
+) (*FocusDNAAcceptedScheduleResult, error) {
+	if _, err := loadConsentMask(ctx, s.consents, in.UserID); err != nil {
+		return nil, err
+	}
+	forDate, err := s.resolveScheduleDate(in.Date, in.Timezone)
+	if err != nil {
+		return nil, err
+	}
+
+	slots := make([]string, 0, len(in.AcceptedSlots))
+	seen := make(map[string]bool, len(in.AcceptedSlots))
+	for _, slot := range in.AcceptedSlots {
+		trimmed := strings.TrimSpace(slot)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		slots = append(slots, trimmed)
+	}
+
+	rawSlots, err := json.Marshal(slots)
+	if err != nil {
+		return nil, utils.Internal(err)
+	}
+
+	status := insights.ScheduleStatusAccepted
+	if len(slots) == 0 {
+		status = insights.ScheduleStatusDismissed
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	row := &insights.ScheduleSuggestion{
+		ID:            uuid.New(),
+		UserID:        in.UserID,
+		ForDate:       forDate,
+		Status:        status,
+		AcceptedSlots: rawSlots,
+		GeneratedAt:   now,
+		RespondedAt:   &now,
+		UpdatedAt:     now,
+	}
+	if err := s.repo.UpsertAcceptedSchedule(ctx, row); err != nil {
+		return nil, utils.Internal(err)
+	}
+
+	return &FocusDNAAcceptedScheduleResult{
+		Date:          forDate,
+		Status:        string(status),
+		AcceptedSlots: slots,
+		UpdatedAt:     &now,
+	}, nil
 }
 
 const (

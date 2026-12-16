@@ -3,11 +3,14 @@ package services
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	config "github.com/ehanz12/BackendMindScape/configs"
@@ -25,7 +28,14 @@ const (
 	defaultGeminiBaseURL = "https://generativelanguage.googleapis.com"
 	defaultLLMTimeout    = 8 * time.Second
 	maxLLMResponseBytes  = 1 << 20 // 1 MiB
+	llmCacheTTL          = 2 * time.Minute
+	llmCacheMaxEntries   = 256
 )
+
+type llmCacheEntry struct {
+	text      string
+	expiresAt time.Time
+}
 
 // GeminiClient memanggil Gemini generateContent dengan response JSON.
 type GeminiClient struct {
@@ -33,6 +43,9 @@ type GeminiClient struct {
 	model   string
 	baseURL string
 	http    *http.Client
+
+	mu    sync.Mutex
+	cache map[string]llmCacheEntry
 }
 
 // NewGeminiClient mengembalikan nil bila provider bukan gemini atau API key
@@ -71,7 +84,8 @@ func NewGeminiClient(cfg *config.Config) LLMClient {
 func (c *GeminiClient) Model() string { return c.model }
 
 type geminiPart struct {
-	Text string `json:"text"`
+	Text    string `json:"text"`
+	Thought bool   `json:"thought,omitempty"`
 }
 
 type geminiContent struct {
@@ -79,10 +93,16 @@ type geminiContent struct {
 	Parts []geminiPart `json:"parts"`
 }
 
+type geminiThinkingConfig struct {
+	ThinkingBudget *int   `json:"thinkingBudget,omitempty"`
+	ThinkingLevel  string `json:"thinkingLevel,omitempty"`
+}
+
 type geminiGenerationConfig struct {
-	Temperature      float64 `json:"temperature,omitempty"`
-	MaxOutputTokens  int     `json:"maxOutputTokens,omitempty"`
-	ResponseMimeType string  `json:"responseMimeType,omitempty"`
+	Temperature      float64               `json:"temperature,omitempty"`
+	MaxOutputTokens  int                   `json:"maxOutputTokens,omitempty"`
+	ResponseMimeType string                `json:"responseMimeType,omitempty"`
+	ThinkingConfig   *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
 }
 
 type geminiRequest struct {
@@ -115,13 +135,19 @@ func (c *GeminiClient) Generate(ctx context.Context, systemPrompt, userPrompt st
 		return "", fmt.Errorf("prompt kosong")
 	}
 
+	cacheKey := llmPromptCacheKey(c.model, systemPrompt, userPrompt)
+	if cached, ok := c.getCached(cacheKey); ok {
+		return cached, nil
+	}
+
 	body, err := json.Marshal(geminiRequest{
 		SystemInstruction: &geminiContent{Parts: []geminiPart{{Text: systemPrompt}}},
 		Contents:          []geminiContent{{Role: "user", Parts: []geminiPart{{Text: userPrompt}}}},
 		GenerationConfig: geminiGenerationConfig{
 			Temperature:      0.3,
-			MaxOutputTokens:  300,
+			MaxOutputTokens:  1024,
 			ResponseMimeType: "application/json",
+			ThinkingConfig:   thinkingConfigForModel(c.model),
 		},
 	})
 	if err != nil {
@@ -164,11 +190,80 @@ func (c *GeminiClient) Generate(ctx context.Context, systemPrompt, userPrompt st
 
 	var text strings.Builder
 	for _, part := range parsed.Candidates[0].Content.Parts {
+		if part.Thought {
+			continue
+		}
 		text.WriteString(part.Text)
 	}
 	out := strings.TrimSpace(text.String())
 	if out == "" {
-		return "", fmt.Errorf("llm mengembalikan teks kosong")
+		return "", fmt.Errorf("llm mengembalikan teks kosong (finishReason=%s)", parsed.Candidates[0].FinishReason)
 	}
+	c.putCached(cacheKey, out)
 	return out, nil
+}
+
+// thinkingConfigForModel menekan pemakaian token reasoning internal pada model
+// generasi baru agar balasan singkat Coach tetap cepat, murah, dan tidak
+// terpotong sebelum JSON selesai ditulis.
+func thinkingConfigForModel(model string) *geminiThinkingConfig {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.HasPrefix(lower, "gemini-3"), strings.HasPrefix(lower, "gemini-4"):
+		return &geminiThinkingConfig{ThinkingLevel: "LOW"}
+	case strings.HasPrefix(lower, "gemini-2.5"):
+		zero := 0
+		return &geminiThinkingConfig{ThinkingBudget: &zero}
+	default:
+		return nil
+	}
+}
+
+func llmPromptCacheKey(model, systemPrompt, userPrompt string) string {
+	sum := sha256.Sum256([]byte(model + "\x00" + systemPrompt + "\x00" + userPrompt))
+	return hex.EncodeToString(sum[:])
+}
+
+func (c *GeminiClient) getCached(key string) (string, bool) {
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cache == nil {
+		return "", false
+	}
+	entry, ok := c.cache[key]
+	if !ok {
+		return "", false
+	}
+	if now.After(entry.expiresAt) {
+		delete(c.cache, key)
+		return "", false
+	}
+	return entry.text, true
+}
+
+func (c *GeminiClient) putCached(key, text string) {
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cache == nil {
+		c.cache = make(map[string]llmCacheEntry, 32)
+	}
+	if len(c.cache) >= llmCacheMaxEntries {
+		for k, v := range c.cache {
+			if now.After(v.expiresAt) {
+				delete(c.cache, k)
+			}
+		}
+		if len(c.cache) >= llmCacheMaxEntries {
+			for k := range c.cache {
+				delete(c.cache, k)
+				break
+			}
+		}
+	}
+	c.cache[key] = llmCacheEntry{
+		text:      text,
+		expiresAt: now.Add(llmCacheTTL),
+	}
 }

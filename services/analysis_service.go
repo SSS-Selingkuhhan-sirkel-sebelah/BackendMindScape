@@ -405,7 +405,7 @@ func (s *AnalysisService) Today(ctx context.Context, in TodayInput) (*TodayResul
 	if !refresh {
 		windowFrom := localMidnightUTC(today, loc)
 		windowTo := localMidnightUTC(today.AddDate(0, 0, 1), loc)
-		latestData, ok, err := s.repo.LatestDataAt(ctx, in.UserID, windowFrom, windowTo, today, today)
+		latestData, ok, err := s.repo.LatestDataAt(ctx, in.UserID, windowFrom, windowTo, today, today, time.Now().UTC())
 		if err != nil {
 			return nil, utils.Internal(err)
 		}

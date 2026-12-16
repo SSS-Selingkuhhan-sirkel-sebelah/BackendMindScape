@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"math/rand"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/models/quests"
@@ -158,15 +159,13 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 	}
 
 	candidates := make([]questCandidate, 0, len(catalog))
+	fallbackCandidates := make([]questCandidate, 0, len(catalog))
 	conditionSet := make(map[string]bool, len(selectionConditions))
 	for _, condition := range selectionConditions {
 		conditionSet[condition] = true
 	}
 	for _, quest := range catalog {
 		questConditions := conditionsByQuest[quest.ID]
-		if !questMatchesAnyCondition(questConditions, conditionSet) {
-			continue
-		}
 		arm := armByQuest[quest.ID]
 		alpha, beta := arm.Alpha, arm.Beta
 		if alpha <= 0 {
@@ -175,16 +174,27 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 		if beta <= 0 {
 			beta = 1
 		}
-		candidates = append(candidates, questCandidate{
+		cand := questCandidate{
 			Quest:      quest,
 			Conditions: questConditions,
 			Alpha:      alpha,
 			Beta:       beta,
-		})
+		}
+		if questMatchesAnyCondition(questConditions, conditionSet) {
+			candidates = append(candidates, cand)
+		} else {
+			fallbackCandidates = append(fallbackCandidates, cand)
+		}
 	}
 
 	rng := rand.New(rand.NewSource(questSeed(in.UserID, today, bucket)))
 	selected := rankQuestCandidates(candidates, selectionConditions, rng, QuestDailyLimit)
+	if len(selected) < QuestDailyLimit && len(fallbackCandidates) > 0 {
+		// Lengkapi hingga QuestDailyLimit (3 quest) dari katalog pelengkap
+		// agar user selalu mendapat pilihan quest harian yang utuh.
+		extra := rankQuestCandidates(fallbackCandidates, selectionConditions, rng, QuestDailyLimit-len(selected))
+		selected = append(selected, extra...)
+	}
 	if len(selected) == 0 {
 		return result, nil
 	}
@@ -279,8 +289,9 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 	return result, nil
 }
 
-// Respond mencatat Mulai/Nanti/Lewati/Selesai dan memperbarui bandit. Respons
-// untuk status yang sama bersifat idempoten dan tidak menambah pull.
+// Respond mencatat Mulai/Nanti/Lewati/Selesai dan memperbarui bandit. Status
+// non-terminal yang sama bersifat idempoten dan tidak menambah pull; `done`
+// bersifat terminal sehingga request berikutnya ditolak 409 QUEST_COMPLETED.
 func (s *QuestService) Respond(ctx context.Context, in QuestRespondInput) (*QuestRespondResult, error) {
 	if _, err := loadConsentMask(ctx, s.consents, in.UserID); err != nil {
 		return nil, err
@@ -308,7 +319,10 @@ func (s *QuestService) Respond(ctx context.Context, in QuestRespondInput) (*Ques
 		return nil, utils.Internal(err)
 	}
 
-	if log.Status == quests.QuestLogStatusDone && target != quests.QuestLogStatusDone {
+	// `done` bersifat terminal: request pertama mengembalikan status done,
+	// request berikutnya (termasuk `selesai` ulang) ditolak 409 agar state
+	// tidak pernah kembali ke offered/shown dan FE bisa mematikan aksinya.
+	if log.Status == quests.QuestLogStatusDone {
 		return nil, utils.Conflict("QUEST_COMPLETED", "Quest ini sudah ditandai selesai")
 	}
 	if log.Status == target {
@@ -319,6 +333,9 @@ func (s *QuestService) Respond(ctx context.Context, in QuestRespondInput) (*Ques
 	reward := questReward(target)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	updated, arm, err := s.repo.Respond(ctx, in.UserID, in.LogID, target, reward, now, log.StressBefore)
+	if err == repositories.ErrQuestCompleted {
+		return nil, utils.Conflict("QUEST_COMPLETED", "Quest ini sudah ditandai selesai")
+	}
 	if err == gorm.ErrRecordNotFound {
 		return nil, utils.NotFound("Quest tidak ditemukan")
 	}
@@ -435,14 +452,14 @@ func questSeed(userID uuid.UUID, date time.Time, bucket quests.QuestTimeBucket) 
 }
 
 func questStatusForAction(action string) (quests.QuestLogStatus, bool) {
-	switch action {
-	case string(quests.QuestLogStatusStarted):
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case string(quests.QuestLogStatusStarted), "mulai":
 		return quests.QuestLogStatusStarted, true
-	case string(quests.QuestLogStatusLater):
+	case string(quests.QuestLogStatusLater), "nanti":
 		return quests.QuestLogStatusLater, true
-	case string(quests.QuestLogStatusSkipped):
+	case string(quests.QuestLogStatusSkipped), "lewati":
 		return quests.QuestLogStatusSkipped, true
-	case string(quests.QuestLogStatusDone):
+	case string(quests.QuestLogStatusDone), "selesai":
 		return quests.QuestLogStatusDone, true
 	default:
 		return "", false

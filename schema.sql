@@ -49,7 +49,7 @@ CREATE TABLE consents (
   user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   signal         TEXT NOT NULL CHECK (signal IN
                    ('typing_dynamics','tab_activity','idle_activity',
-                    'scroll_activity','checkin_data','coach_llm')),
+                    'scroll_activity','checkin_data','coach_llm','focus_notes')),
   granted        BOOLEAN NOT NULL,
   policy_version TEXT NOT NULL DEFAULT 'v1',
   granted_at     TIMESTAMPTZ,
@@ -66,11 +66,14 @@ CREATE TABLE consents (
 CREATE TABLE tasks (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  for_date     DATE,
+  client_id    TEXT,
   title        TEXT NOT NULL,
   task_type    TEXT NOT NULL DEFAULT 'general'
                CHECK (task_type IN ('deep_work','study','creative','admin','general')),
   difficulty   TEXT NOT NULL DEFAULT 'ringan'
                CHECK (difficulty IN ('berat','sedang','ringan')),
+  position     INT NOT NULL DEFAULT 0,
   est_minutes  INT CHECK (est_minutes > 0),
   due_date     DATE,
   status       TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','doing','done')),
@@ -79,6 +82,23 @@ CREATE TABLE tasks (
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_tasks_user_status ON tasks (user_id, status);
+CREATE INDEX idx_tasks_user_for_date ON tasks (user_id, for_date, position);
+CREATE UNIQUE INDEX idx_tasks_user_date_client
+  ON tasks (user_id, for_date, client_id)
+  WHERE for_date IS NOT NULL AND client_id IS NOT NULL;
+
+CREATE TABLE focus_notes (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  for_date    DATE NOT NULL,
+  session_id  UUID,
+  note_cipher TEXT NOT NULL,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, for_date)
+);
+CREATE INDEX idx_focus_notes_expires ON focus_notes (expires_at);
 
 CREATE TABLE focus_sessions (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -385,13 +405,15 @@ CREATE TABLE pattern_insights (
 CREATE INDEX idx_pattern_insights_current ON pattern_insights (user_id) WHERE is_current;
 
 CREATE TABLE schedule_suggestions (
-  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  for_date     DATE NOT NULL,
-  status       TEXT NOT NULL DEFAULT 'suggested'
-               CHECK (status IN ('suggested','accepted','modified','dismissed')),
-  generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  responded_at TIMESTAMPTZ,
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  for_date       DATE NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'suggested'
+                 CHECK (status IN ('suggested','accepted','modified','dismissed')),
+  accepted_slots JSONB NOT NULL DEFAULT '[]'::jsonb,
+  generated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  responded_at   TIMESTAMPTZ,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (user_id, for_date)                              -- regenerasi = upsert
 );
 
@@ -414,7 +436,7 @@ CREATE INDEX idx_schedule_items_suggestion ON schedule_items (suggestion_id);
 DO $$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['users','tasks','checkins','consents','bandit_arms','activity_sessions'] LOOP
+  FOREACH t IN ARRAY ARRAY['users','tasks','focus_notes','schedule_suggestions','checkins','consents','bandit_arms','activity_sessions'] LOOP
     EXECUTE format(
       'CREATE TRIGGER trg_%1$s_updated BEFORE UPDATE ON %1$s
          FOR EACH ROW EXECUTE FUNCTION set_updated_at()', t);
@@ -496,6 +518,7 @@ JOIN quests q ON q.code = v.code;
 
 CREATE OR REPLACE FUNCTION purge_user_data(p_user UUID) RETURNS void AS $$
 BEGIN
+  DELETE FROM focus_notes          WHERE user_id = p_user;
   DELETE FROM activity_hourly      WHERE user_id = p_user;
   DELETE FROM activity_sessions    WHERE user_id = p_user;
   DELETE FROM feature_windows      WHERE user_id = p_user;

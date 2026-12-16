@@ -598,6 +598,80 @@ func selectDistractionWindow(stats []ActivityHourStat) *ActivityWindow {
 	return window
 }
 
+// selectFallbackDistractionWindow memastikan endpoint /activity/rhythm tetap
+// memiliki distraction_window saat user sudah punya data aktivitas tetapi belum
+// melewati ambang 10 menit/hari & >=2 pindah tab pada satu jam. Memilih jam
+// aktif dengan rasio pindah tab tertinggi (atau skor fokus terendah) di luar
+// window produktif bila memungkinkan.
+func selectFallbackDistractionWindow(stats []ActivityHourStat, productive *ActivityWindow) *ActivityWindow {
+	inProductive := func(hour int) bool {
+		return productive != nil && hour >= productive.StartHour && hour < productive.EndHour
+	}
+
+	pickFrom := func(allowInsideProductive bool) *ActivityWindow {
+		bestHour := -1
+		bestRate := -1.0
+		bestScore := math.Inf(1)
+
+		for _, stat := range stats {
+			if !stat.HasData || stat.ActiveSeconds <= 0 {
+				continue
+			}
+			if !allowInsideProductive && inProductive(stat.Hour) {
+				continue
+			}
+			rate := 0.0
+			if stat.TabSwitchCount > 0 {
+				denom := stat.ActiveMinutes
+				if denom < 0.1 {
+					denom = float64(stat.ActiveSeconds) / 60.0
+				}
+				if denom < 0.1 {
+					denom = 0.1
+				}
+				rate = float64(stat.TabSwitchCount) / denom
+			}
+			better := false
+			if bestHour == -1 {
+				better = true
+			} else if rate > 0 || bestRate > 0 {
+				if rate > bestRate+1e-9 || (math.Abs(rate-bestRate) <= 1e-9 && stat.Score < bestScore) {
+					better = true
+				}
+			} else if stat.Score < bestScore-1e-9 || (math.Abs(stat.Score-bestScore) <= 1e-9 && stat.Hour > bestHour) {
+				better = true
+			}
+			if better {
+				bestHour = stat.Hour
+				bestRate = rate
+				bestScore = stat.Score
+			}
+		}
+
+		if bestHour < 0 {
+			return nil
+		}
+		stat := stats[bestHour]
+		win := &ActivityWindow{
+			StartHour:     bestHour,
+			EndHour:       bestHour + 1,
+			Hours:         []int{bestHour},
+			AvgScore:      roundActivity(stat.Score, 1),
+			ActiveMinutes: roundActivity(stat.ActiveMinutes, 1),
+			Provisional:   true,
+		}
+		if stat.ActiveSeconds > 0 && stat.TabSwitchCount > 0 {
+			win.RatePerHour = roundActivity(float64(stat.TabSwitchCount)/(float64(stat.ActiveSeconds)/3600.0), 1)
+		}
+		return win
+	}
+
+	if win := pickFrom(false); win != nil {
+		return win
+	}
+	return pickFrom(true)
+}
+
 // selectLongestUndistractedSession memilih sesi tanpa pindah tab terlama.
 // Durasi memakai detik aktif yang benar-benar tercatat (bukan durasi kalender)
 // agar jeda yang tidak dihitung tidak menggelembungkan rekor.
@@ -784,11 +858,16 @@ func buildActivityRhythm(in ActivityRhythmInput, loc *time.Location) ActivityRhy
 	result.PeakHour = selectPeakHour(stats)
 	result.ProductiveWindow = selectProductiveWindow(stats)
 	result.DistractionWindow = selectDistractionWindow(stats)
+	fallbackDistraction := false
+	if result.DistractionWindow == nil && result.ProductiveWindow != nil {
+		result.DistractionWindow = selectFallbackDistractionWindow(stats, result.ProductiveWindow)
+		fallbackDistraction = result.DistractionWindow != nil
+	}
 	if result.ProductiveWindow != nil {
 		result.ProductiveWindow.Provisional = result.Provisional
 	}
 	if result.DistractionWindow != nil {
-		result.DistractionWindow.Provisional = result.Provisional
+		result.DistractionWindow.Provisional = result.Provisional || fallbackDistraction
 	}
 	if result.Status == ActivityStatusReady {
 		result.Note = "Pola ritme dihitung dari " + strconv.Itoa(daysWithData) + " hari data aktivitas terakhir."

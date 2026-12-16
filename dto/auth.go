@@ -17,6 +17,7 @@ var Signals = []users.ConsentSignal{
 	users.ConsentSignalScrollActivity,
 	users.ConsentSignalCheckinData,
 	users.ConsentSignalCoachLLM,
+	users.ConsentSignalFocusNotes,
 }
 
 // IsValidSignal memeriksa apakah string termasuk sinyal yang dikenal.

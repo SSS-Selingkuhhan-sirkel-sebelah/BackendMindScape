@@ -35,6 +35,7 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	forecastRepo := repositories.NewForecastRepository(db)
 	questRepo := repositories.NewQuestRepository(db)
 	activityRepo := repositories.NewActivityRepository(db)
+	focusSyncRepo := repositories.NewFocusSyncRepository(db)
 
 	authService := services.NewAuthService(db, cfg, userRepo, sessionRepo, consentRepo)
 	consentService := services.NewConsentService(consentRepo)
@@ -52,6 +53,7 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	forecastService := services.NewForecastService(forecastRepo, consentRepo)
 	questService := services.NewQuestService(questRepo, consentRepo, analysisService, safetyService)
 	weeklyService := services.NewWeeklyService(analysisRepo, questRepo, consentRepo)
+	focusSyncService := services.NewFocusSyncService(cfg, focusSyncRepo, consentRepo)
 
 	authHandler := handlers.NewAuthHandler(authService, cfg)
 	consentHandler := handlers.NewConsentHandler(consentService)
@@ -67,6 +69,7 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	questHandler := handlers.NewQuestHandler(questService)
 	weeklyHandler := handlers.NewWeeklyHandler(weeklyService)
 	activityHandler := handlers.NewActivityHandler(activityService)
+	focusSyncHandler := handlers.NewFocusSyncHandler(focusSyncService)
 
 	// ----- Public -----
 	app.Get("/healthz", handlers.Health())
@@ -149,6 +152,17 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	// (tab/idle/scroll) diperiksa di service agar fitur yang dicabut tidak
 	// ikut masuk ke klaster.
 	api.Get("/focus-dna", requireAuth, requireTypingConsent, focusDNAHandler.Get)
+	api.Get("/focus-dna/schedule", requireAuth, requireTypingConsent, focusDNAHandler.GetSchedule)
+	api.Put("/focus-dna/schedule", requireAuth, requireTypingConsent, focusDNAHandler.PutSchedule)
+
+	// Sinkronisasi Focus Tasks & Focus Notes lintas perangkat.
+	// Tasks memakai auth sesi normal; Notes adalah teks sensitif sehingga wajib
+	// consent `focus_notes` dan dienkripsi AES-256-GCM at rest.
+	requireFocusNotesConsent := middlewares.RequireConsent(consentRepo, users.ConsentSignalFocusNotes)
+	api.Get("/focus/tasks", requireAuth, focusSyncHandler.GetTasks)
+	api.Put("/focus/tasks", requireAuth, focusSyncHandler.PutTasks)
+	api.Get("/focus/notes", requireAuth, requireFocusNotesConsent, focusSyncHandler.GetNote)
+	api.Put("/focus/notes", requireAuth, requireFocusNotesConsent, focusSyncHandler.PutNote)
 
 	// Forecast burnout 7 hari (F10) memakai ringkasan harian yang sama.
 	api.Get("/forecast", requireAuth, requireTypingConsent, forecastHandler.Get)
@@ -213,6 +227,9 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 		"/api/v1/insights/recompute":          true,
 		"/api/v1/insights/today":              true,
 		"/api/v1/focus-dna":                   true,
+		"/api/v1/focus-dna/schedule":          true,
+		"/api/v1/focus/tasks":                 true,
+		"/api/v1/focus/notes":                 true,
 		"/api/v1/forecast":                    true,
 		"/api/v1/quests/today":                true,
 		"/api/v1/feedback":                    true,

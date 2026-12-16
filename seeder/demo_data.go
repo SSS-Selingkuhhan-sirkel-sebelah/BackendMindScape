@@ -311,6 +311,7 @@ func buildDemoData(
 		users.ConsentSignalScrollActivity,
 		users.ConsentSignalCheckinData,
 		users.ConsentSignalCoachLLM,
+		users.ConsentSignalFocusNotes,
 	} {
 		grantedAt := consentAt
 		data.consents = append(data.consents, users.Consent{

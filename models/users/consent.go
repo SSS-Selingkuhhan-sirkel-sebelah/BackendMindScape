@@ -16,6 +16,7 @@ const (
 	ConsentSignalScrollActivity ConsentSignal = "scroll_activity"
 	ConsentSignalCheckinData    ConsentSignal = "checkin_data"
 	ConsentSignalCoachLLM       ConsentSignal = "coach_llm"
+	ConsentSignalFocusNotes     ConsentSignal = "focus_notes"
 )
 
 // Consent memetakan tabel "consents" (PK gabungan user_id + signal).

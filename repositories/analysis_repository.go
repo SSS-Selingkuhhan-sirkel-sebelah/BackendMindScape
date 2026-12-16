@@ -98,21 +98,23 @@ func (r *AnalysisRepository) LatestDataAt(
 	userID uuid.UUID,
 	windowFrom, windowTo time.Time,
 	checkinFrom, checkinTo time.Time,
+	now time.Time,
 ) (time.Time, bool, error) {
 	// MAX() mengembalikan NULL bila belum ada data; pakai sql.NullTime agar
 	// scan tidak gagal untuk user baru tanpa feature window maupun check-in.
+	// Timestamp masa depan diabaikan agar tidak memicu recompute berulang.
 	var latest sql.NullTime
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT MAX(ts) FROM (
 			SELECT MAX(window_end) AS ts
 			FROM feature_windows
-			WHERE user_id = ? AND window_start >= ? AND window_start < ?
+			WHERE user_id = ? AND window_start >= ? AND window_start < ? AND window_end <= ?
 			UNION ALL
 			SELECT MAX(updated_at) AS ts
 			FROM checkins
-			WHERE user_id = ? AND checkin_date >= ? AND checkin_date <= ?
+			WHERE user_id = ? AND checkin_date >= ? AND checkin_date <= ? AND updated_at <= ?
 		) data`,
-		userID, windowFrom, windowTo, userID, checkinFrom, checkinTo,
+		userID, windowFrom, windowTo, now, userID, checkinFrom, checkinTo, now,
 	).Scan(&latest).Error
 	if err != nil {
 		return time.Time{}, false, err

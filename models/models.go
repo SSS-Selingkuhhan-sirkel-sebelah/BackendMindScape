@@ -28,6 +28,7 @@ func AllModels() []any {
 		&tasks.Task{},
 		&focus.FocusSession{},
 		&focus.FeatureWindow{},
+		&focus.FocusNote{},
 
 		// [CORE] check-in harian
 		&checkins.ActivityTag{},

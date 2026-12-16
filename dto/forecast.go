@@ -40,41 +40,50 @@ type ForecastSummaryResponse struct {
 	RiskLevel   string  `json:"risk_level"`
 }
 
+// ForecastPreventionStepResponse adalah satu langkah pencegahan burnout.
+type ForecastPreventionStepResponse struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
 // ForecastResponse adalah payload GET /v1/forecast (F10).
 type ForecastResponse struct {
-	Status       string                    `json:"status"`
-	GeneratedOn  string                    `json:"generated_on"`
-	Method       string                    `json:"method,omitempty"`
-	DataDays     int                       `json:"data_days"`
-	DaysNeeded   int                       `json:"days_needed,omitempty"`
-	HorizonDays  int                       `json:"horizon_days"`
-	WindowDays   int                       `json:"window_days"`
-	Summary      *ForecastSummaryResponse  `json:"summary,omitempty"`
-	Feedback     *ForecastFeedbackResponse `json:"feedback,omitempty"`
-	Drivers      []ForecastDriverResponse  `json:"drivers"`
-	Forecast     []ForecastPointResponse   `json:"forecast"`
-	ResidualStd  float64                   `json:"residual_std,omitempty"`
-	BacktestMAE  *float64                  `json:"backtest_mae,omitempty"`
-	BacktestDays int                       `json:"backtest_days,omitempty"`
-	Disclaimer   string                    `json:"disclaimer"`
+	Status          string                           `json:"status"`
+	GeneratedOn     string                           `json:"generated_on"`
+	Method          string                           `json:"method,omitempty"`
+	DataDays        int                              `json:"data_days"`
+	DaysNeeded      int                              `json:"days_needed,omitempty"`
+	HorizonDays     int                              `json:"horizon_days"`
+	WindowDays      int                              `json:"window_days"`
+	Summary         *ForecastSummaryResponse         `json:"summary,omitempty"`
+	Feedback        *ForecastFeedbackResponse        `json:"feedback,omitempty"`
+	Drivers         []ForecastDriverResponse         `json:"drivers"`
+	PreventionSteps []ForecastPreventionStepResponse `json:"prevention_steps"`
+	Forecast        []ForecastPointResponse          `json:"forecast"`
+	ResidualStd     float64                          `json:"residual_std,omitempty"`
+	BacktestMAE     *float64                         `json:"backtest_mae,omitempty"`
+	BacktestDays    int                              `json:"backtest_days,omitempty"`
+	Disclaimer      string                           `json:"disclaimer"`
 }
 
 // FromForecast memetakan hasil service ke response API.
 func FromForecast(result *services.ForecastResult) ForecastResponse {
 	out := ForecastResponse{
-		Status:       result.Status,
-		GeneratedOn:  result.GeneratedOn.Format("2006-01-02"),
-		Method:       string(result.Method),
-		DataDays:     result.DataDays,
-		DaysNeeded:   result.DaysNeeded,
-		HorizonDays:  result.HorizonDays,
-		WindowDays:   result.WindowDays,
-		Drivers:      make([]ForecastDriverResponse, 0, len(result.Drivers)),
-		Forecast:     make([]ForecastPointResponse, 0, len(result.Points)),
-		ResidualStd:  result.ResidualStd,
-		BacktestMAE:  result.BacktestMAE,
-		BacktestDays: result.BacktestDays,
-		Disclaimer:   result.Disclaimer,
+		Status:          result.Status,
+		GeneratedOn:     result.GeneratedOn.Format("2006-01-02"),
+		Method:          string(result.Method),
+		DataDays:        result.DataDays,
+		DaysNeeded:      result.DaysNeeded,
+		HorizonDays:     result.HorizonDays,
+		WindowDays:      result.WindowDays,
+		Drivers:         make([]ForecastDriverResponse, 0, len(result.Drivers)),
+		PreventionSteps: make([]ForecastPreventionStepResponse, 0, len(result.PreventionSteps)),
+		Forecast:        make([]ForecastPointResponse, 0, len(result.Points)),
+		ResidualStd:     result.ResidualStd,
+		BacktestMAE:     result.BacktestMAE,
+		BacktestDays:    result.BacktestDays,
+		Disclaimer:      result.Disclaimer,
 	}
 	if result.Summary != nil {
 		out.Summary = &ForecastSummaryResponse{
@@ -105,6 +114,13 @@ func FromForecast(result *services.ForecastResult) ForecastResponse {
 			Direction: driver.Direction,
 			Value:     driver.Value,
 			Delta:     driver.Delta,
+		})
+	}
+	for _, step := range result.PreventionSteps {
+		out.PreventionSteps = append(out.PreventionSteps, ForecastPreventionStepResponse{
+			ID:     step.ID,
+			Title:  step.Title,
+			Reason: step.Reason,
 		})
 	}
 	for _, point := range result.Points {

@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/models/quests"
@@ -9,6 +10,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// ErrQuestCompleted menandai quest log yang sudah berstatus done saat baris
+// dikunci. Dipakai untuk menolak request paralel/ulang dengan 409.
+var ErrQuestCompleted = errors.New("quest sudah selesai")
 
 // QuestRepository mengelola katalog quest, riwayat quest, dan state bandit.
 type QuestRepository struct {
@@ -155,6 +160,9 @@ func (r *QuestRepository) Respond(
 			Where("id = ? AND user_id = ?", logID, userID).
 			First(&updated).Error; err != nil {
 			return err
+		}
+		if updated.Status == quests.QuestLogStatusDone {
+			return ErrQuestCompleted
 		}
 
 		updates := map[string]any{
