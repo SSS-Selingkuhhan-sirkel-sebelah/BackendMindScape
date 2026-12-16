@@ -12,6 +12,7 @@ import (
 
 	config "github.com/ehanz12/BackendMindScape/configs"
 	"github.com/ehanz12/BackendMindScape/models/ml"
+	"github.com/ehanz12/BackendMindScape/models/quests"
 )
 
 func TestDetectCrisisKeywords(t *testing.T) {
@@ -265,6 +266,17 @@ func TestClassifyCoachMessageScope(t *testing.T) {
 		{"Resep rendang dong", coachIntentOffTopic},
 		{"Terjemahkan selamat pagi ke bahasa Inggris", coachIntentOffTopic},
 		{"Kapan kamu lahir?", coachIntentOffTopic},
+		{"Harga saham hari ini", coachIntentOffTopic},
+		{"Siapa penemu lampu?", coachIntentOffTopic},
+		{"asdfghjkl", coachIntentNonsense},
+		{"???", coachIntentNonsense},
+		{"wkwkwkwk", coachIntentNonsense},
+		{"tes 123", coachIntentNonsense},
+		{"p", coachIntentNonsense},
+		{"gabut", coachIntentNonsense},
+		{"123456", coachIntentNonsense},
+		{"aaaaaa", coachIntentNonsense},
+		{"bcdfghj", coachIntentNonsense},
 		{"Aku merasa fokusku menurun akhir-akhir ini.", coachIntentOnTopic},
 		{"Langkah kecil apa yang bisa aku coba?", coachIntentOnTopic},
 		{"Aku capek belajar matematika dan sulit fokus.", coachIntentOnTopic},
@@ -272,6 +284,9 @@ func TestClassifyCoachMessageScope(t *testing.T) {
 		{"Apa itu burnout?", coachIntentOnTopic},
 		{"Apa tujuan hidupku?", coachIntentOnTopic},
 		{"Aku sedih dan tidak bisa tidur.", coachIntentOnTopic},
+		{"Badan pegal dan lelah banget, peregangan apa yang cocok?", coachIntentOnTopic},
+		{"Tips biar tidur lebih nyenyak dan badan segar?", coachIntentOnTopic},
+		{"Kepala agak pusing karena kurang minum air putih.", coachIntentOnTopic},
 		{"Aku nyaman pakai aplikasi ini.", coachIntentOnTopic},
 		{"Aku menghargai aplikasi ini.", coachIntentOnTopic},
 		{"Beberapa hal membuat fokusku sulit.", coachIntentOnTopic},
@@ -297,11 +312,44 @@ func TestBuildCoachScopeResponse(t *testing.T) {
 	if !strings.Contains(offReply, "di luar cakupan") {
 		t.Fatalf("jawaban off_topic tidak mengalihkan dengan jelas: %s", offReply)
 	}
+	if !strings.Contains(offReply, "kesehatan mental") || !strings.Contains(offReply, "kesehatan tubuh") {
+		t.Fatalf("jawaban off_topic harus menyebut cakupan kesehatan mental & tubuh: %s", offReply)
+	}
 	if strings.Contains(offReply, "1945") || strings.Contains(offReply, "17 Agustus") {
 		t.Fatalf("jawaban off_topic tidak boleh menjawab fakta di luar cakupan: %s", offReply)
 	}
 	if len(offSaran) == 0 || len(offSaran) > 3 {
 		t.Fatalf("saran off_topic tidak valid: %v", offSaran)
+	}
+
+	nonsenseReply, nonsenseSaran := buildCoachScopeResponse(coachIntentNonsense)
+	if !strings.Contains(nonsenseReply, "kesehatan mental") || !strings.Contains(nonsenseReply, "kesehatan tubuh") {
+		t.Fatalf("jawaban nonsense harus mengarahkan ke kesehatan mental & tubuh: %s", nonsenseReply)
+	}
+	if len(nonsenseSaran) == 0 || len(nonsenseSaran) > 3 {
+		t.Fatalf("saran nonsense tidak valid: %v", nonsenseSaran)
+	}
+}
+
+func TestParseCoachChatTruncatesToPoint(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("poin ", CoachMaxChatWords+30))
+	payload, err := json.Marshal(map[string]any{
+		"scope": "on_topic",
+		"reply": long,
+		"saran": []string{"saran 1", "saran 2", "saran 3"},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	parsed, ok := parseCoachChat(string(payload))
+	if !ok {
+		t.Fatal("chat panjang seharusnya diterima lalu dipotong ke batas kata chat")
+	}
+	if got := len(strings.Fields(parsed.Reply)); got > CoachMaxChatWords {
+		t.Fatalf("jumlah kata chat = %d, want <= %d", got, CoachMaxChatWords)
+	}
+	if len(parsed.Saran) != 2 {
+		t.Fatalf("saran chat harus dipotong ke 2, dapat %d", len(parsed.Saran))
 	}
 }
 
@@ -336,5 +384,99 @@ func TestBuildCoachChatPromptRequiresScope(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt chat tidak memuat %q: %s", want, prompt)
 		}
+	}
+}
+
+func TestShouldPersistCoachChat(t *testing.T) {
+	cases := []struct {
+		intent   coachIntent
+		llmScope string
+		want     bool
+	}{
+		{coachIntentOnTopic, coachScopeOnTopic, true},
+		{coachIntentOnTopic, "", true},
+		{coachIntentAppInfo, "", true},
+		{coachIntentOffTopic, "", false},
+		{coachIntentNonsense, "", false},
+		{coachIntentOnTopic, coachScopeOffTopic, false},
+	}
+	for _, tc := range cases {
+		if got := shouldPersistCoachChat(tc.intent, tc.llmScope); got != tc.want {
+			t.Fatalf("shouldPersistCoachChat(%q, %q) = %v, want %v", tc.intent, tc.llmScope, got, tc.want)
+		}
+	}
+}
+
+func TestCoachSummaryEnrichmentHelpers(t *testing.T) {
+	summary := CoachInputSummary{Date: "2026-12-16", TopFactors: []string{}, Conditions: []string{}}
+
+	applyActivityToSummary(&summary, &ActivityTodayResult{
+		ActiveMinutes:   65.44,
+		FocusSeconds:    2700, // 45 menit
+		TargetMinutes:   120,
+		ProgressPercent: 54.53,
+		TargetReached:   false,
+		Sessions:        3,
+		TabSwitchCount:  8,
+		LongestUndistractedSession: &ActivityLongestSession{
+			DurationSecond: 1500, // 25 menit
+		},
+	})
+	if summary.ActiveMinutes == nil || *summary.ActiveMinutes != 65.4 {
+		t.Fatalf("active_minutes = %v, want 65.4", summary.ActiveMinutes)
+	}
+	if summary.FocusMinutes == nil || *summary.FocusMinutes != 45.0 {
+		t.Fatalf("focus_minutes = %v, want 45.0", summary.FocusMinutes)
+	}
+	if summary.TargetMinutes == nil || *summary.TargetMinutes != 120 {
+		t.Fatalf("target_minutes = %v, want 120", summary.TargetMinutes)
+	}
+	if summary.TabSwitchCount == nil || *summary.TabSwitchCount != 8 {
+		t.Fatalf("tab_switch_count = %v, want 8", summary.TabSwitchCount)
+	}
+	if summary.LongestFocusMinutes == nil || *summary.LongestFocusMinutes != 25.0 {
+		t.Fatalf("longest_focus_minutes = %v, want 25.0", summary.LongestFocusMinutes)
+	}
+
+	avgFocus := 34.6
+	applyFocusClustersToSummary(&summary, []ml.FocusCluster{
+		{Label: ml.FocusClusterJamEmas, PeakHours: ml.Int16Array{11, 9, 10, 13, 15}, AvgFocusMinutes: &avgFocus},
+		{Label: ml.FocusClusterLesu, PeakHours: ml.Int16Array{16, 14}},
+	})
+	if len(summary.GoldenHours) != 4 || summary.GoldenHours[0] != "09:00" || summary.GoldenHours[3] != "13:00" {
+		t.Fatalf("golden_hours = %v, want 4 jam terurut dari 09:00..13:00", summary.GoldenHours)
+	}
+	if summary.PeakDistraction != "14:00" {
+		t.Fatalf("peak_distraction = %q, want 14:00", summary.PeakDistraction)
+	}
+	if summary.OptimalFocusMinutes == nil || *summary.OptimalFocusMinutes != 35 {
+		t.Fatalf("optimal_focus_minutes = %v, want 35", summary.OptimalFocusMinutes)
+	}
+
+	today := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	applyForecastToSummary(&summary, []ml.Forecast{
+		{TargetDate: today, BurnoutRisk: 0.35},
+		{TargetDate: today.AddDate(0, 0, 1), BurnoutRisk: 0.42},
+		{TargetDate: today.AddDate(0, 0, 2), BurnoutRisk: 0.55},
+	}, today)
+	if summary.ForecastRisk == nil || *summary.ForecastRisk != 0.35 {
+		t.Fatalf("forecast_risk = %v, want 0.35", summary.ForecastRisk)
+	}
+	if summary.ForecastPeakRisk == nil || *summary.ForecastPeakRisk != 0.55 {
+		t.Fatalf("forecast_peak_risk = %v, want 0.55", summary.ForecastPeakRisk)
+	}
+	if summary.ForecastDirection != "naik" || summary.ForecastRiskLevel != "sedang" {
+		t.Fatalf("forecast direction/level = %q/%q, want naik/sedang", summary.ForecastDirection, summary.ForecastRiskLevel)
+	}
+
+	applyQuestsToSummary(&summary, []quests.QuestLog{
+		{Status: quests.QuestLogStatusDone, Quest: &quests.Quest{Title: "Napas 4-7-8"}},
+		{Status: quests.QuestLogStatusShown, Quest: &quests.Quest{Title: "Peregangan Leher"}},
+	})
+	if summary.QuestsDone == nil || *summary.QuestsDone != 1 || summary.QuestsTotal == nil || *summary.QuestsTotal != 2 {
+		t.Fatalf("quests done/total = %v/%v, want 1/2", summary.QuestsDone, summary.QuestsTotal)
+	}
+	if len(summary.QuestsToday) != 2 || summary.QuestsToday[0] != "Napas 4-7-8 (done)" {
+		t.Fatalf("quests_today = %v", summary.QuestsToday)
 	}
 }

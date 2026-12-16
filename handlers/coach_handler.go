@@ -60,7 +60,9 @@ func (h *CoachHandler) Chat(c *fiber.Ctx) error {
 		if err != nil {
 			return respondError(c, utils.BadRequest(utils.CodeValidation, "thread_id tidak valid"))
 		}
-		threadID = &parsed
+		if parsed != uuid.Nil {
+			threadID = &parsed
+		}
 	}
 
 	result, err := h.svc.Chat(c.UserContext(), services.CoachChatInput{

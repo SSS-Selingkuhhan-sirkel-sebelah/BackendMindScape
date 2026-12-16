@@ -6,6 +6,7 @@ import (
 
 	"github.com/ehanz12/BackendMindScape/models/coach"
 	"github.com/ehanz12/BackendMindScape/models/ml"
+	"github.com/ehanz12/BackendMindScape/models/quests"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -101,6 +102,53 @@ func (r *CoachRepository) LatestForecastRisk(ctx context.Context, userID uuid.UU
 		return nil, nil
 	}
 	return &values[0], nil
+}
+
+// LatestForecasts mengambil deret forecast 7 hari terbaru (maksimal 7 baris)
+// untuk tanggal generate terakhir <= today agar coach tahu tren & puncak risiko.
+func (r *CoachRepository) LatestForecasts(ctx context.Context, userID uuid.UUID, today time.Time) ([]ml.Forecast, error) {
+	var latestDate *time.Time
+	if err := r.db.WithContext(ctx).
+		Model(&ml.Forecast{}).
+		Select("MAX(generated_on)").
+		Where("user_id = ? AND generated_on <= ?", userID, today.Format("2006-01-02")).
+		Scan(&latestDate).Error; err != nil {
+		return nil, err
+	}
+	if latestDate == nil {
+		return nil, nil
+	}
+	var rows []ml.Forecast
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND generated_on = ?", userID, latestDate.Format("2006-01-02")).
+		Order("target_date ASC").
+		Limit(7).
+		Find(&rows).Error
+	return rows, err
+}
+
+// CurrentFocusClusters mengambil seluruh klaster Focus DNA aktif (maksimal 4
+// baris) dalam satu query ringan untuk jam emas, jam lesu, dan durasi optimal.
+func (r *CoachRepository) CurrentFocusClusters(ctx context.Context, userID uuid.UUID) ([]ml.FocusCluster, error) {
+	var clusters []ml.FocusCluster
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND is_current = ?", userID, true).
+		Order("cluster_idx ASC").
+		Find(&clusters).Error
+	return clusters, err
+}
+
+// TodayQuests mengambil daftar quest harian yang sudah diterbitkan hari ini
+// (maksimal 3 baris) tanpa membuat baris baru.
+func (r *CoachRepository) TodayQuests(ctx context.Context, userID uuid.UUID, date time.Time) ([]quests.QuestLog, error) {
+	var rows []quests.QuestLog
+	err := r.db.WithContext(ctx).
+		Preload("Quest").
+		Where("user_id = ? AND issued_date = ?", userID, date.Format("2006-01-02")).
+		Order("shown_at ASC").
+		Limit(3).
+		Find(&rows).Error
+	return rows, err
 }
 
 // SluggishHours mengambil jam lesu dari snapshot Focus DNA aktif. Dipakai

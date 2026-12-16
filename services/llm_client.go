@@ -119,8 +119,8 @@ func (c *GeminiClient) Generate(ctx context.Context, systemPrompt, userPrompt st
 		SystemInstruction: &geminiContent{Parts: []geminiPart{{Text: systemPrompt}}},
 		Contents:          []geminiContent{{Role: "user", Parts: []geminiPart{{Text: userPrompt}}}},
 		GenerationConfig: geminiGenerationConfig{
-			Temperature:      0.4,
-			MaxOutputTokens:  512,
+			Temperature:      0.3,
+			MaxOutputTokens:  300,
 			ResponseMimeType: "application/json",
 		},
 	})

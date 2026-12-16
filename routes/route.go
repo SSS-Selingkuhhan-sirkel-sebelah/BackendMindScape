@@ -44,14 +44,14 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	windowService := services.NewWindowService(windowRepo, consentRepo)
 	analysisService := services.NewAnalysisService(analysisRepo, consentRepo)
 	focusDNAService := services.NewFocusDNAService(focusDNARepo, consentRepo)
+	activityService := services.NewActivityService(activityRepo,
+		cfg.ActivityDailyTargetMinutes, cfg.ActivityHeartbeatTimeout, cfg.ActivityResumeWindow)
 	coachService := services.NewCoachService(cfg, coachRepo, analysisService, consentRepo,
-		services.NewGeminiClient(cfg), safetyService)
+		services.NewGeminiClient(cfg), safetyService, activityService)
 	privacyService := services.NewPrivacyService(privacyRepo)
 	forecastService := services.NewForecastService(forecastRepo, consentRepo)
 	questService := services.NewQuestService(questRepo, consentRepo, analysisService, safetyService)
 	weeklyService := services.NewWeeklyService(analysisRepo, questRepo, consentRepo)
-	activityService := services.NewActivityService(activityRepo,
-		cfg.ActivityDailyTargetMinutes, cfg.ActivityHeartbeatTimeout, cfg.ActivityResumeWindow)
 
 	authHandler := handlers.NewAuthHandler(authService, cfg)
 	consentHandler := handlers.NewConsentHandler(consentService)

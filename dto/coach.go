@@ -36,18 +36,35 @@ func (r *CoachChatRequest) Validate() error {
 // CoachInputSummaryResponse adalah ringkasan angka yang dikirim ke LLM. Tidak
 // pernah memuat nama, email, catatan, URL, atau data mentah per window.
 type CoachInputSummaryResponse struct {
-	Date            string   `json:"date"`
-	StressScore     *float64 `json:"stress_score,omitempty"`
-	FocusScore      *float64 `json:"focus_score,omitempty"`
-	DeviationSigma  *float64 `json:"deviation_sigma,omitempty"`
-	Deviation       string   `json:"deviation,omitempty"`
-	TopFactors      []string `json:"top_factors"`
-	Conditions      []string `json:"conditions"`
-	SleepHours      *float64 `json:"sleep_hours,omitempty"`
-	ForecastRisk    *float64 `json:"forecast_risk,omitempty"`
-	PeakDistraction string   `json:"peak_distraction,omitempty"`
-	BaselineReady   bool     `json:"baseline_ready"`
-	DataDays        int32    `json:"data_days"`
+	Date                string   `json:"date"`
+	StressScore         *float64 `json:"stress_score,omitempty"`
+	FocusScore          *float64 `json:"focus_score,omitempty"`
+	MoodAvg             *float64 `json:"mood_avg,omitempty"`
+	DeviationSigma      *float64 `json:"deviation_sigma,omitempty"`
+	Deviation           string   `json:"deviation,omitempty"`
+	TopFactors          []string `json:"top_factors"`
+	Conditions          []string `json:"conditions"`
+	SleepHours          *float64 `json:"sleep_hours,omitempty"`
+	ForecastRisk        *float64 `json:"forecast_risk,omitempty"`
+	ForecastPeakRisk    *float64 `json:"forecast_peak_risk,omitempty"`
+	ForecastDirection   string   `json:"forecast_direction,omitempty"`
+	ForecastRiskLevel   string   `json:"forecast_risk_level,omitempty"`
+	GoldenHours         []string `json:"golden_hours,omitempty"`
+	PeakDistraction     string   `json:"peak_distraction,omitempty"`
+	OptimalFocusMinutes *int     `json:"optimal_focus_minutes,omitempty"`
+	ActiveMinutes       *float64 `json:"active_minutes,omitempty"`
+	FocusMinutes        *float64 `json:"focus_minutes,omitempty"`
+	TargetMinutes       *int     `json:"target_minutes,omitempty"`
+	ProgressPercent     *float64 `json:"progress_percent,omitempty"`
+	TargetReached       *bool    `json:"target_reached,omitempty"`
+	SessionsToday       *int     `json:"sessions_today,omitempty"`
+	TabSwitchCount      *int32   `json:"tab_switch_count,omitempty"`
+	LongestFocusMinutes *float64 `json:"longest_focus_minutes,omitempty"`
+	QuestsDone          *int     `json:"quests_done,omitempty"`
+	QuestsTotal         *int     `json:"quests_total,omitempty"`
+	QuestsToday         []string `json:"quests_today,omitempty"`
+	BaselineReady       bool     `json:"baseline_ready"`
+	DataDays            int32    `json:"data_days"`
 }
 
 // CoachHelpResourceResponse adalah satu kanal bantuan pada layar safety.
@@ -105,18 +122,35 @@ func FromCoachInputSummary(summary services.CoachInputSummary) CoachInputSummary
 		conditions = []string{}
 	}
 	return CoachInputSummaryResponse{
-		Date:            summary.Date,
-		StressScore:     summary.StressScore,
-		FocusScore:      summary.FocusScore,
-		DeviationSigma:  summary.DeviationSigma,
-		Deviation:       summary.Deviation,
-		TopFactors:      topFactors,
-		Conditions:      conditions,
-		SleepHours:      summary.SleepHours,
-		ForecastRisk:    summary.ForecastRisk,
-		PeakDistraction: summary.PeakDistraction,
-		BaselineReady:   summary.BaselineReady,
-		DataDays:        summary.DataDays,
+		Date:                summary.Date,
+		StressScore:         summary.StressScore,
+		FocusScore:          summary.FocusScore,
+		MoodAvg:             summary.MoodAvg,
+		DeviationSigma:      summary.DeviationSigma,
+		Deviation:           summary.Deviation,
+		TopFactors:          topFactors,
+		Conditions:          conditions,
+		SleepHours:          summary.SleepHours,
+		ForecastRisk:        summary.ForecastRisk,
+		ForecastPeakRisk:    summary.ForecastPeakRisk,
+		ForecastDirection:   summary.ForecastDirection,
+		ForecastRiskLevel:   summary.ForecastRiskLevel,
+		GoldenHours:         summary.GoldenHours,
+		PeakDistraction:     summary.PeakDistraction,
+		OptimalFocusMinutes: summary.OptimalFocusMinutes,
+		ActiveMinutes:       summary.ActiveMinutes,
+		FocusMinutes:        summary.FocusMinutes,
+		TargetMinutes:       summary.TargetMinutes,
+		ProgressPercent:     summary.ProgressPercent,
+		TargetReached:       summary.TargetReached,
+		SessionsToday:       summary.SessionsToday,
+		TabSwitchCount:      summary.TabSwitchCount,
+		LongestFocusMinutes: summary.LongestFocusMinutes,
+		QuestsDone:          summary.QuestsDone,
+		QuestsTotal:         summary.QuestsTotal,
+		QuestsToday:         summary.QuestsToday,
+		BaselineReady:       summary.BaselineReady,
+		DataDays:            summary.DataDays,
 	}
 }
 
