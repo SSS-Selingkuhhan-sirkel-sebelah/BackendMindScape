@@ -378,31 +378,38 @@ func TestParseCoachChatScope(t *testing.T) {
 	}
 }
 
-func TestBuildCoachChatPromptRequiresScope(t *testing.T) {
-	prompt := buildCoachChatPrompt([]byte(`{"date":"2026-12-15"}`), nil, "Kapan Indonesia merdeka?")
-	for _, want := range []string{`"scope"`, "off_topic", "Jangan menjawab pertanyaan di luar topik"} {
+func TestBuildCoachChatPromptIncludesTicket(t *testing.T) {
+	ticket := issueCoachTicket("Kapan Indonesia merdeka?")
+	prompt := buildCoachChatPrompt(ticket, []byte(`{"date":"2026-12-15"}`), nil, "Kapan Indonesia merdeka?")
+	for _, want := range []string{`"ticket_status"`, "out_of_ticket", "Tiket jawaban", "Jangan menjawab pertanyaan di luar tiket"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt chat tidak memuat %q: %s", want, prompt)
 		}
 	}
 }
 
-func TestShouldPersistCoachChat(t *testing.T) {
+func TestShouldPersistCoachTicket(t *testing.T) {
 	cases := []struct {
-		intent   coachIntent
-		llmScope string
-		want     bool
+		name      string
+		message   string
+		llmStatus string
+		want      bool
 	}{
-		{coachIntentOnTopic, coachScopeOnTopic, true},
-		{coachIntentOnTopic, "", true},
-		{coachIntentAppInfo, "", true},
-		{coachIntentOffTopic, "", false},
-		{coachIntentNonsense, "", false},
-		{coachIntentOnTopic, coachScopeOffTopic, false},
+		{"wellbeing", "Aku merasa fokusku menurun akhir-akhir ini.", coachTicketStatusOK, true},
+		{"wellbeing tanpa status", "Aku merasa fokusku menurun akhir-akhir ini.", "", true},
+		{"app info", "Apa tujuan aplikasi ini?", "", true},
+		{"sapaan", "halo", "", false},
+		{"off topic", "Kapan Indonesia merdeka?", "", false},
+		{"asbun", "asdfghjkl", "", false},
+		{"rekomendasi luar tiket", "Rekomendasi jurusan kuliah dong", "", false},
+		{"data belum ada", "Berapa waktu aktif saya hari ini?", "", false},
+		{"llm out of ticket", "Aku merasa fokusku menurun akhir-akhir ini.", coachTicketStatusOutOfTicket, false},
 	}
 	for _, tc := range cases {
-		if got := shouldPersistCoachChat(tc.intent, tc.llmScope); got != tc.want {
-			t.Fatalf("shouldPersistCoachChat(%q, %q) = %v, want %v", tc.intent, tc.llmScope, got, tc.want)
+		ticket := issueCoachTicket(tc.message)
+		ticket = evaluateCoachTicket(ticket, CoachInputSummary{TopFactors: []string{}, Conditions: []string{}})
+		if got := shouldPersistCoachTicket(ticket, tc.llmStatus); got != tc.want {
+			t.Fatalf("%s: shouldPersistCoachTicket(%q, %q) = %v, want %v", tc.name, tc.message, tc.llmStatus, got, tc.want)
 		}
 	}
 }

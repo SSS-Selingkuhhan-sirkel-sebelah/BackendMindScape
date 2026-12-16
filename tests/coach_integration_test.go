@@ -181,6 +181,100 @@ func TestCoachFlow(t *testing.T) {
 	// Teks krisis tidak boleh tersimpan sebagai riwayat chat, agar tidak
 	// terkirim ke LLM pada pesan berikutnya di thread mana pun.
 	assertCount(t, db, &coach.CoachMessage{}, userID, 5, "krisis tidak menambah riwayat chat")
+	if crisis.Ticket == nil || crisis.Ticket.Kind != "safety" || crisis.Ticket.HandledBy != "template" {
+		t.Fatalf("tiket jalur krisis salah: %+v", crisis.Ticket)
+	}
+
+	// 5b. Tiket jawaban: template deterministik vs pertanyaan data.
+	templateCases := []struct {
+		message    string
+		wantKind   string
+		wantReason string
+	}{
+		{"Kapan Indonesia merdeka?", "off_topic", "off_topic"},
+		{"halo", "greeting", "greeting"},
+		{"Rekomendasi jurusan kuliah dong", "recommendation", "recommendation_out_of_ticket"},
+	}
+	for _, tc := range templateCases {
+		resp, env = client.do(t, "POST", "/api/v1/coach/chat", map[string]any{"message": tc.message})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("chat %q status = %d body=%s", tc.message, resp.StatusCode, env.raw)
+		}
+		var out dto.CoachChatResponse
+		env.into(t, &out)
+		if out.Ticket == nil || out.Ticket.Kind != tc.wantKind ||
+			out.Ticket.HandledBy != "template" || out.Ticket.Reason != tc.wantReason {
+			t.Fatalf("tiket %q salah: %+v", tc.message, out.Ticket)
+		}
+		if out.Reply == "" {
+			t.Fatalf("template %q tidak boleh kosong", tc.message)
+		}
+	}
+	assertCount(t, db, &coach.CoachMessage{}, userID, 5, "jawaban template tidak masuk riwayat")
+
+	// Pertanyaan data dengan data demo: lolos tiket, ringkasan disaring ke
+	// domain activity saja.
+	resp, env = client.do(t, "POST", "/api/v1/coach/chat", map[string]any{
+		"message": "Berapa waktu aktif saya hari ini?",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("chat data status = %d body=%s", resp.StatusCode, env.raw)
+	}
+	var dataChat dto.CoachChatResponse
+	env.into(t, &dataChat)
+	if dataChat.Ticket == nil || dataChat.Ticket.Kind != "data_query" {
+		t.Fatalf("tiket data_query salah: %+v", dataChat.Ticket)
+	}
+	hasActivityDomain := false
+	for _, domain := range dataChat.Ticket.Domains {
+		if domain == "activity" {
+			hasActivityDomain = true
+		}
+	}
+	if !hasActivityDomain {
+		t.Fatalf("tiket data_query harus memuat domain activity: %+v", dataChat.Ticket)
+	}
+	if dataChat.InputSummary.ActiveMinutes == nil {
+		t.Fatalf("ringkasan activity demo harus tersedia: %+v", dataChat.InputSummary)
+	}
+	if dataChat.InputSummary.StressScore != nil || dataChat.InputSummary.MoodAvg != nil {
+		t.Fatalf("ringkasan tiket activity tidak boleh memuat stres/mood: %+v", dataChat.InputSummary)
+	}
+	assertCount(t, db, &coach.CoachMessage{}, userID, 7, "chat data tersimpan sebagai satu pasang")
+
+	// Pengguna baru tanpa data: pertanyaan data dijawab template
+	// data_unavailable tanpa memanggil LLM dan tanpa mengarang angka.
+	bareAuth, bareID := registerCoachUser(t, app, "bare", map[string]bool{
+		"typing_dynamics": true,
+		"coach_llm":       true,
+	})
+	resp, env = bareAuth.do(t, "POST", "/api/v1/coach/chat", map[string]any{
+		"message": "Berapa waktu aktif saya hari ini?",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("chat data kosong status = %d body=%s", resp.StatusCode, env.raw)
+	}
+	var bareChat dto.CoachChatResponse
+	env.into(t, &bareChat)
+	if bareChat.Ticket == nil || bareChat.Ticket.HandledBy != "template" || bareChat.Ticket.Reason != "data_unavailable" {
+		t.Fatalf("tiket data kosong salah: %+v", bareChat.Ticket)
+	}
+	if !strings.Contains(bareChat.Reply, "belum punya data") {
+		t.Fatalf("balasan data kosong harus jujur: %s", bareChat.Reply)
+	}
+	assertCount(t, db, &coach.CoachMessage{}, bareID, 0, "jawaban data_unavailable tidak masuk riwayat")
+
+	// Pengguna yang sama, sapaan tetap template tanpa menyimpan riwayat.
+	resp, env = bareAuth.do(t, "POST", "/api/v1/coach/chat", map[string]any{"message": "halo"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("chat sapaan status = %d body=%s", resp.StatusCode, env.raw)
+	}
+	var bareGreeting dto.CoachChatResponse
+	env.into(t, &bareGreeting)
+	if bareGreeting.Ticket == nil || bareGreeting.Ticket.Kind != "greeting" {
+		t.Fatalf("tiket sapaan salah: %+v", bareGreeting.Ticket)
+	}
+	assertCount(t, db, &coach.CoachMessage{}, bareID, 0, "sapaan tidak masuk riwayat")
 
 	// 6. Validasi input.
 	resp, env = client.do(t, "POST", "/api/v1/coach/chat", map[string]any{"message": ""})

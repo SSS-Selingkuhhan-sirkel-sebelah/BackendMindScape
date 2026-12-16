@@ -97,12 +97,22 @@ type CoachInsightResponse struct {
 	Disclaimer   string                    `json:"disclaimer"`
 }
 
+// CoachTicketResponse adalah metadata tiket jawaban: jenis permintaan, domain
+// data yang diizinkan, dan apakah dijawab LLM atau template deterministik.
+type CoachTicketResponse struct {
+	Kind      string   `json:"kind"`
+	Domains   []string `json:"domains"`
+	HandledBy string   `json:"handled_by"`
+	Reason    string   `json:"reason,omitempty"`
+}
+
 // CoachChatResponse adalah payload POST /v1/coach/chat.
 type CoachChatResponse struct {
 	ThreadID     uuid.UUID                 `json:"thread_id"`
 	Reply        string                    `json:"reply"`
 	Saran        []string                  `json:"saran"`
 	Safety       *CoachSafetyResponse      `json:"safety,omitempty"`
+	Ticket       *CoachTicketResponse      `json:"ticket,omitempty"`
 	InputSummary CoachInputSummaryResponse `json:"input_summary"`
 	FallbackUsed bool                      `json:"fallback_used"`
 	Model        *string                   `json:"model,omitempty"`
@@ -181,6 +191,18 @@ func FromCoachChat(result *services.CoachChatResult) CoachChatResponse {
 		LatencyMs:    result.LatencyMs,
 		CreatedAt:    result.CreatedAt.UTC(),
 		Disclaimer:   services.CoachDisclaimer,
+	}
+	if result.Ticket != nil {
+		domains := result.Ticket.Domains
+		if domains == nil {
+			domains = []string{}
+		}
+		out.Ticket = &CoachTicketResponse{
+			Kind:      result.Ticket.Kind,
+			Domains:   domains,
+			HandledBy: result.Ticket.HandledBy,
+			Reason:    result.Ticket.Reason,
+		}
 	}
 	if result.Safety != nil {
 		resources := make([]CoachHelpResourceResponse, 0, len(result.Safety.Resources))

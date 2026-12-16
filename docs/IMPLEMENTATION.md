@@ -158,10 +158,11 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `handlers/activity_handler.go` | Lima endpoint activity; body opsional pada `start`, parser ketat pada `heartbeat`/`stop`, validasi query `days` 1–30. |
 | `services/llm_client.go` | Antarmuka `LLMClient` + `GeminiClient`: REST `generateContent`, model default `gemini-3.8-flash` (bisa diubah via `LLM_MODEL`), API key di header `x-goog-api-key`, timeout default 8 detik, batas respons 1 MiB, error non-2xx diteruskan sebagai error (bukan panic). `NewGeminiClient` mengembalikan `nil` bila provider bukan Gemini atau key kosong. |
 | `services/safety_keywords.go` | `CrisisRule`, daftar aturan krisis, dan `DetectCrisisKeywords` deterministik. Normalisasi huruf kecil/tanda baca; hasil hanya nama aturan, bukan teks pengguna. |
-| `services/coach_service.go` | Inti F7: `DailyInsight` dengan cache harian, `Chat` dengan riwayat pendek, pembangun ringkasan input (tanpa PII), prompt guardrail + `scope`, parsing/validasi output JSON, fallback template, deteksi krisis sebelum LLM, dan kartu bantuan. Phase 9 menambahkan pencatatan `safety_events` pada jalur krisis (best-effort). |
-| `services/coach_scope.go` | Gerbang scope deterministik chat: klasifikasi `app_info`/`off_topic`/`on_topic` tanpa jaringan, jawaban akurat tentang tujuan/fitur/privasi Mindscape, dan penolakan sopan untuk pertanyaan umum di luar topik. Dipakai sebelum LLM dan saat LLM menandai `scope="off_topic"`. |
+| `services/coach_service.go` | Inti F7: `DailyInsight` dengan cache harian, `Chat` dengan riwayat pendek, pembangun ringkasan input (tanpa PII), prompt guardrail + tiket jawaban, parsing/validasi output JSON, fallback template, deteksi krisis sebelum LLM, dan kartu bantuan. Phase 9 menambahkan pencatatan `safety_events` pada jalur krisis (best-effort). |
+| `services/coach_scope.go` | Gerbang scope deterministik chat: klasifikasi `app_info`/`off_topic`/`on_topic` tanpa jaringan, jawaban akurat tentang tujuan/fitur/privasi Mindscape, dan penolakan sopan untuk pertanyaan umum di luar topik. Dipakai untuk menerbitkan tiket dan sebagai template penolakan. |
+| `services/coach_ticket.go` | Tiket jawaban deterministik: `issueCoachTicket`, evaluasi ketersediaan data per domain, penyaringan ringkasan per tiket, template sapaan/rekomendasi luar tiket/data belum tersedia, dan grounding check angka balasan LLM. |
 | `repositories/coach_repository.go` | `CreateMessage`, `CreateExchange` (transaksi user+assistant), `LatestDailyInsight`, `ThreadMessages`, `ThreadBelongsToUser`, `LatestForecastRisk`, `SluggishHours`. |
-| `dto/coach.go` | `CoachChatRequest` (validasi pesan ≤1000 karakter + UUID thread), response insight/chat/safety/help resource/input summary, mapping tanpa `user_id`. Phase 9 menambah `event_id` + disclaimer pada kartu safety. |
+| `dto/coach.go` | `CoachChatRequest` (validasi pesan ≤1000 karakter + UUID thread), response insight/chat/safety/help resource/input summary + `ticket` (`kind`, `domains`, `handled_by`, `reason`), mapping tanpa `user_id`. Phase 9 menambah `event_id` + disclaimer pada kartu safety. |
 | `handlers/coach_handler.go` | `GET /v1/coach/insight` dan `POST /v1/coach/chat`; chat memakai `parseStrictBody` sehingga field asing seperti `user_id` ditolak. |
 | `services/help_resources.go` | Sumber tunggal `HelpResource`, `DefaultHelpResources()` (Kemenkes 119 ext. 8, darurat 112, orang tepercaya), judul/pesan layar bantuan aktif/idle, dan `SafetyDisclaimer`. Dipakai Coach dan Safety agar teks bantuan konsisten. |
 | `repositories/safety_repository.go` | `Create`, `FindByID`, `FindByTriggerForDay` (dedupe mood harian), `LatestUnacknowledged`, `Acknowledge` (user-scoped). Tidak ada metode yang menyimpan teks pengguna. |
@@ -247,8 +248,10 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `tests/focus_dna_integration_test.go` | **Integration** F9: hitung pertama, snapshot dipakai ulang, recompute saat window/consent berubah, durasi dari sesi fokus, status data kurang/tanpa data, isolasi ritme antar user, jalur demo (snapshot sintetis diganti mesin asli), 401, 405, dan 403 consent typing. |
 | `services/activity_rhythm_test.go` | Unit test Phase 12: pemecahan interval lintas jam (09:40–10:20) dan tengah malam (23:40–00:20), interval kosong/negatif, bobot skor jam, batas zona, pengabaian baris di luar rentang, pemilihan window produktif (blok 2 jam mengalahkan jam tunggal), fallback peak hour, window rawan berbasis rasio/menit, ambang minimal menit & switch, rekor sesi tanpa gangguan, status `mengumpulkan_data`/`siap`/`belum_ada_data`, tren, event penyelesaian dari sesi fokus + tugas, `nextLocalMidnight`, `isResumable`, dan merge baris agregat. |
 | `tests/activity_integration_test.go` | **Integration** Phase 12: start 201 + resume pada hari sama, heartbeat menambah durasi (akumulatif), agregat `activity_hourly` pada jam lokal yang benar, penolakan delta negatif & field `url`, isolasi user, stop idempoten, ritme 24 jam `provisional`, validasi query `days`, pemecahan lintas tengah malam (jam 23 kemarin + sisa hari ini), rotasi saat jeda melebihi heartbeat timeout, data demo (sesi + hourly) menghasilkan status `siap` dengan jam produktif pagi & jam rawan sore, 401/405, dan 403 consent `tab_activity`. |
-| `services/coach_service_test.go` | Unit test F7: deteksi kata krisis, validasi output insight/chat (JSON, `scope`, maks 3 saran, batas 120 kata, penolakan istilah diagnosis/obat), klasifikasi scope pesan aplikasi/off-topic/on-topic beserta jawaban deterministiknya, fallback learning/tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient` (key/provider), serta `GeminiClient` lewat `httptest` (header key, path model, key tidak di URL/body, error non-2xx). |
-| `tests/coach_integration_test.go` | **Integration** F7: insight fallback + cache harian, chat thread baru & lanjutan, pesan krisis tanpa LLM dan tanpa riwayat chat, validasi pesan kosong/panjang/thread invalid/field `user_id`, thread milik user lain 404, consent `coach_llm` 403, 401, dan 405. |
+| `services/coach_service_test.go` | Unit test F7: deteksi kata krisis, validasi output insight/chat (JSON, `ticket_status`/`scope`, maks 3 saran, batas 120 kata, penolakan istilah diagnosis/obat), klasifikasi scope pesan aplikasi/off-topic/on-topic beserta jawaban deterministiknya, fallback learning/tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient` (key/provider), serta `GeminiClient` lewat `httptest` (header key, path model, key tidak di URL/body, error non-2xx). |
+| `services/coach_ticket_test.go` | Unit test tiket jawaban: korpus `greeting`/`app_info`/`off_topic`/`nonsense`/`recommendation` (dalam & luar tiket)/`wellbeing`/`data_query`, evaluasi ketersediaan data per domain, penyaringan ringkasan per tiket, grounding check angka, parsing `ticket_status` (kompatibel `scope`), template sapaan & rekomendasi luar tiket, serta template `data_unavailable` tanpa angka karangan. |
+| `dto/coach_test.go` | Unit test mapping `ticket` pada response chat (`kind`, `domains`, `handled_by`, `reason`), `domains` selalu array (bukan `null`), dan tanpa `user_id`. |
+| `tests/coach_integration_test.go` | **Integration** F7: insight fallback + cache harian, chat thread baru & lanjutan, pesan krisis tanpa LLM dan tanpa riwayat chat + tiket `safety`, tiket template (`off_topic`/`greeting`/`recommendation_out_of_ticket`) tanpa menyimpan riwayat, pertanyaan data activity dengan ringkasan tersaring (tanpa stres/mood), pertanyaan data pengguna baru → template `data_unavailable` tanpa riwayat, validasi pesan kosong/panjang/thread invalid/field `user_id`, thread milik user lain 404, consent `coach_llm` 403, 401, dan 405. |
 | `services/safety_service_test.go` | Unit test F8: deteksi streak mood berakhir hari ini/kemarin, pemutusan oleh mood normal/gap, persentil nearest-rank, dan status safety (aktif → `pause_quests`, idle → bantuan tetap tersedia). |
 | `tests/safety_integration_test.go` | **Integration** F8: status awal tanpa data, tombol manual + acknowledge, mood streak 3 hari + stres ≥ p90 personal, dedupe event harian, kata kunci pada catatan check-in (raw text tidak disimpan), kata kunci chat mencatat event, acknowledge lintas user 404, ketersediaan tanpa consent, validasi trigger/field asing/UUID, 401, dan 405. |
 | `dto/privacy_test.go` | Unit test konfirmasi `HAPUS` (case-insensitive, trim) dan penolakan konfirmasi kosong/salah. |
@@ -329,8 +332,11 @@ Catatan:
 - Consent `coach_llm` **dan** `typing_dynamics` wajib pada kedua endpoint coach. `coach_llm` juga diperiksa ulang di service (defense-in-depth).
 - Input ke LLM hanya ringkasan angka: skor stres/fokus, deviasi sigma, `top_factors`, kondisi, jam tidur, risiko forecast, jam rawan, status baseline. Tidak ada nama, email, catatan, URL, atau data mentah.
 - `GET /coach/insight` menyimpan hasil di `coach_messages` (`kind=daily_insight`). Request berikutnya memakai baris yang sama bila ringkasan input hari itu identik; cache fallback dihitung ulang saat LLM kembali tersedia.
-- `POST /coach/chat` membatasi riwayat ke 6 pesan terakhir dan pesan pengguna maksimal 1000 karakter. Thread hanya dapat dilanjutkan oleh pemiliknya (`404` untuk thread user lain).
-- Chat memiliki gerbang scope deterministik (`services/coach_scope.go`) sebelum LLM: pertanyaan tentang tujuan/fitur/privasi Mindscape dijawab dengan fakta Mindscape; pertanyaan umum di luar topik (mis. “kapan Indonesia merdeka?”) ditolak sopan dan dialihkan ke topik wellbeing. Kedua jalur tidak memanggil LLM, memakai `fallback_used=true`, dan tetap divalidasi thread-nya. Untuk pesan lain, LLM diminta mengisi `scope: "on_topic"|"off_topic"`; bila LLM menandai `off_topic`, teks LLM dibuang dan diganti balasan deterministik yang sama.
+- `POST /coach/chat` membatasi riwayat ke 4 pesan terakhir dan pesan pengguna maksimal 1000 karakter. Thread hanya dapat dilanjutkan oleh pemiliknya (`404` untuk thread user lain).
+- Chat memiliki **tiket jawaban deterministik** (`services/coach_ticket.go`) sebelum LLM. Tiket menentukan `kind` (`app_info`, `greeting`, `off_topic`, `nonsense`, `wellbeing`, `data_query`, `recommendation`), `domains` data yang boleh dipakai, `needs_data`, dan `data_available`. Pertanyaan tentang Mindscape, sapaan, pesan asbun, pertanyaan di luar topik, serta rekomendasi di luar tiket (mis. film/jurusan/saham) dijawab template tanpa memanggil LLM. Response selalu memuat `ticket` (`kind`, `domains`, `handled_by`, `reason`).
+- Pertanyaan data (`data_query`/rekomendasi berbasis data) memeriksa ketersediaan domain wajib. Bila datanya kosong (mis. activity belum ada, Focus DNA belum siap, forecast/quest belum ada), Coach menjawab template `data_unavailable` tanpa memanggil LLM dan tanpa mengarang angka. Ringkasan yang dikirim ke LLM **disaring** sesuai domain tiket — mis. tiket `activity` tidak membawa `stress_score`/`mood_avg`.
+- Untuk tiket berbasis data, balasan LLM melewati **grounding check angka**: persen/desimal/angka besar yang tidak berasal dari ringkasan ditolak → fallback deterministik. Bilangan saran kecil yang wajar (mis. “5 menit”, “4-7-8”) diizinkan. LLM mengembalikan `ticket_status: "ok"|"out_of_ticket"` (kompatibel dengan field lama `scope`); bila `out_of_ticket`, teks LLM diganti penolakan deterministik.
+- Jawaban template penolakan/sapaan/rekomendasi luar tiket/data belum tersedia **tidak disimpan** ke riwayat chat (`app_info` tetap disimpan seperti sebelumnya).
 - Saat LLM tidak tersedia/gagal/timeout, chat memakai fallback template deterministik (`fallback_used=true`); pesan yang sudah dikenali sebagai pertanyaan aplikasi/off-topic tetap memakai jawaban scope deterministik, bukan template wellbeing.
 - Model default Gemini adalah `gemini-3.8-flash` (dapat diubah lewat `LLM_MODEL`); API key hanya dikirim lewat header `x-goog-api-key` di server.
 - Rate limit coach bersifat **per user** (bukan per IP) dan default 12 pesan/menit; dapat diatur lewat `COACH_RATE_LIMIT_PER_MIN`.
@@ -1014,6 +1020,12 @@ Content-Type: application/json
     "thread_id": "5d0b0f9e-2a6f-4a0e-9d2e-4f3f8b1a7c11",
     "reply": "Terima kasih sudah bercerita. Skor fokusmu 38 dari 100 dan pindah tab naik di jam 14.00. Coba satu blok 25 menit tanpa notifikasi.",
     "saran": ["Coba satu blok fokus 25 menit tanpa notifikasi."],
+    "ticket": {
+      "kind": "wellbeing",
+      "domains": ["focus", "activity"],
+      "handled_by": "template",
+      "reason": "fallback"
+    },
     "input_summary": {
       "date": "2026-12-12",
       "stress_score": 72.4,
@@ -1083,9 +1095,52 @@ Content-Type: application/json
 
 Pertanyaan umum di luar cakupan (misalnya “Kapan Indonesia merdeka?”) mendapat balasan sopan yang menyatakan pertanyaan itu di luar cakupan Mindscape Coach dan mengalihkan ke refleksi wellbeing — tidak ada fakta umum yang dikarang.
 
+#### Tiket jawaban (`ticket`)
+
+Setiap pesan chat diberi **tiket deterministik** sebelum LLM dipanggil. Tiket menentukan jenis permintaan, domain data yang boleh dipakai, apakah jawaban wajib berbasis data, dan apakah pesan langsung diteruskan ke LLM atau dijawab template.
+
+| `ticket.kind` | Contoh pesan | Penanganan |
+|---|---|---|
+| `app_info` | “Apa tujuan aplikasi ini?” | Template, tanpa LLM |
+| `greeting` | “halo”, “terima kasih” | Template, tanpa LLM |
+| `off_topic` | “Kapan Indonesia merdeka?” | Template penolakan, tanpa LLM |
+| `nonsense` | “wkwkwk”, “asdfghjkl” | Template pengalihan, tanpa LLM |
+| `recommendation` (di luar tiket) | “Rekomendasi jurusan kuliah dong” | Template, tanpa LLM |
+| `recommendation` (wellbeing) | “Tips biar tidur lebih nyenyak?” | LLM (tanpa wajib data) |
+| `data_query` | “Berapa waktu aktif saya hari ini?” | Cek ketersediaan data domain → LLM atau template `data_unavailable` |
+| `wellbeing` | “Aku merasa fokusku menurun.” | LLM |
+
+Field `ticket.domains` memuat domain data yang boleh dipakai (`focus`, `checkin`, `activity`, `focus_dna`, `forecast`, `quest`, `app`, `safety`). Ringkasan yang dikirim ke LLM **disaring** hanya ke domain tersebut — tiket `activity` tidak membawa `stress_score`/`mood_avg`, tiket `app_info` tidak membawa data pribadi apa pun.
+
+`handled_by` bernilai `llm` atau `template`. `reason` menjelaskan keputusan: `in_scope` (dijawab LLM), `fallback` (LLM tidak tersedia/gagal), `app_info`/`greeting`/`off_topic`/`nonsense`/`recommendation_out_of_ticket`, `data_unavailable` (data domain belum ada), `llm_out_of_ticket` (LLM menandai di luar tiket), `ungrounded` (angka LLM tidak ada di ringkasan), atau `crisis`.
+
+Contoh pertanyaan data yang datanya belum ada:
+
+```json
+{
+  "data": {
+    "reply": "Aku belum punya data aktivitas web yang cukup untuk menjawab itu, jadi aku tidak akan mengarang angka. Jalankan timer waktu aktif dan biarkan heartbeat terkirim beberapa saat agar datanya terisi.",
+    "saran": [
+      "Tanyakan hal lain seputar stres, fokus, atau tidurmu.",
+      "Isi data Mindscape-mu dulu agar aku bisa merujuk angkanya."
+    ],
+    "ticket": {
+      "kind": "data_query",
+      "domains": ["activity"],
+      "handled_by": "template",
+      "reason": "data_unavailable"
+    },
+    "fallback_used": true
+  },
+  "error": null
+}
+```
+
+Jawaban template penolakan (off-topic, asbun, sapaan, rekomendasi di luar tiket, data belum tersedia) **tidak disimpan** ke riwayat chat agar tidak mengotori konteks LLM pada giliran berikutnya.
+
 Catatan:
 - `input_summary` adalah satu-satunya data yang dikirim ke LLM; response menampilkannya agar insight dapat dijelaskan.
-- `fallback_used=true` berarti kalimat berasal dari template, bukan LLM (key kosong, error, timeout, output tidak valid, jalur krisis, atau pertanyaan scope aplikasi/off-topic yang dijawab deterministik).
+- `fallback_used=true` berarti kalimat berasal dari template, bukan LLM (key kosong, error, timeout, output tidak valid, grounding gagal, jalur krisis, tiket template, `data_unavailable`, atau LLM menandai `out_of_ticket`).
 - `latency_ms`/`model` hanya muncul bila LLM benar-benar dipakai.
 - `safety` hanya muncul pada jalur krisis. Percakapan normal disimpan di `coach_messages` milik user; teks krisis tidak disimpan sebagai riwayat chat.
 
@@ -1898,7 +1953,7 @@ menggantung).
 
 `TestDemoStartAndCleanup` memverifikasi: response `201` + cookie, tidak ada hash/token di body, statistik 30 hari, data ML lengkap, sesi demo bisa mengakses `/me`, jumlah baris nyata di database, episode stres/burnout tersimpan, maksimal 3 quest/hari, dan cleanup hanya menghapus demo kedaluwarsa.
 
-`TestCoachFlow` memverifikasi: insight fallback tanpa LLM, cache harian dipakai ulang (hanya satu baris `daily_insight`), chat menyimpan sepasang pesan dan melanjutkan thread yang sama, pesan krisis memicu `safety` tanpa ringkasan data, validasi pesan kosong/terlalu panjang/thread invalid/field `user_id`, thread milik user lain `404`, consent `coach_llm` `403`, serta `401` dan `405`.
+`TestCoachFlow` memverifikasi: insight fallback tanpa LLM, cache harian dipakai ulang (hanya satu baris `daily_insight`), chat menyimpan sepasang pesan dan melanjutkan thread yang sama, pesan krisis memicu `safety` tanpa ringkasan data + tiket `safety`, tiket template (`off_topic`, `greeting`, `recommendation_out_of_ticket`) tidak memanggil LLM dan tidak disimpan ke riwayat, pertanyaan data activity mendapat ringkasan tersaring tanpa stres/mood, pengguna baru tanpa data mendapat template `data_unavailable` tanpa riwayat, validasi pesan kosong/terlalu panjang/thread invalid/field `user_id`, thread milik user lain `404`, consent `coach_llm` `403`, serta `401` dan `405`.
 
 `TestSafetyFlow` memverifikasi: status awal tanpa data tetap menampilkan bantuan, `mood_streak` yang dipaksa klien tanpa data menghasilkan `409`, tombol manual membuat satu event dan acknowledge menghentikan `pause_quests`, mood rendah 3 hari + stres di atas p90 personal memicu `mood_streak` dengan evidence angka, GET berulang tidak menduplikasi event harian, catatan check-in “ingin hidup” tidak menyimpan teks asli (hanya `matched_rule=bunuh_diri`), chat krisis mencatat `keyword` dan mengembalikan `event_id`, user lain tidak dapat acknowledge event (`404`), endpoint safety tetap `200` tanpa consent, serta validasi trigger/field asing/UUID, `401`, dan `405`.
 
@@ -2504,10 +2559,11 @@ Semua status tetap `200` agar UI dapat merender empty/learning state.
 1. Handler memakai `parseStrictBody` (field asing ditolak), menormalisasi pesan, dan memvalidasi panjang 1–1000 karakter serta UUID `thread_id` bila ada.
 2. **Sebelum** memanggil LLM (dan sebelum memeriksa thread), service menjalankan `DetectCrisisKeywords`. Bila cocok, tidak ada panggilan LLM, tidak ada pembacaan ringkasan, dan tidak ada penyimpanan teks krisis ke riwayat chat; server hanya mengembalikan `safety`.
 3. Untuk pesan biasa, bila `thread_id` dikirim, service memastikan thread berisi pesan milik user tersebut; thread user lain menghasilkan `404`.
-4. Service membaca ringkasan hari ini, lalu menjalankan gerbang scope deterministik (`classifyCoachMessage`). Bila pesan adalah pertanyaan tentang Mindscape (`app_info`) atau jelas di luar topik (`off_topic`), service langsung memakai balasan deterministik tanpa memanggil LLM (tetap menyimpan pasangan pesan dengan `fallback_used=true`, `model=nil`).
-5. Untuk pesan on-topic, service mengambil maksimal 6 pesan terakhir pada thread dan meminta balasan LLM dengan field `scope`. Bila LLM mengembalikan `scope="off_topic"`, teks LLM tidak dipakai dan diganti balasan off-topic deterministik.
-6. Output divalidasi (`scope` harus `on_topic`/`off_topic`; untuk `on_topic`, `reply` wajib, maksimal 3 saran, ±120 kata, tanpa istilah medis terlarang). Bila gagal/timeout/key kosong, dipakai fallback.
-7. Pesan pengguna + balasan assistant disimpan dalam satu transaksi (`CreateExchange`). Jalur krisis tidak menyimpan pesan; audit memakai `safety_events` (hanya nama aturan) yang dicatat oleh `SafetyService.RecordKeyword`.
+4. Service menerbitkan **tiket** deterministik (`issueCoachTicket`): `classifyCoachMessage` menentukan `app_info`/`off_topic`/`nonsense`, sapaan utuh menjadi `greeting`, lalu frasa metrik + bentuk pertanyaan menentukan `data_query` dan domain wajibnya; permintaan rekomendasi menjadi `recommendation`, dan objek rekomendasi di luar tiket (film, jurusan, saham, obat, dll.) menjadi template `recommendation_out_of_ticket`.
+5. Service membaca ringkasan hari ini, melengkapi data live activity/quest hanya bila tiket tidak template-only, lalu mengevaluasi ketersediaan data (`evaluateCoachTicket`). Pertanyaan data yang domain wajibnya kosong (mis. `activity` saat `active_minutes=0`, `focus_dna` saat belum ada jam emas, `forecast` tanpa forecast) dijawab template `data_unavailable` tanpa memanggil LLM dan tanpa disimpan ke riwayat.
+6. Untuk tiket yang lolos, ringkasan **disaring** sesuai `ticket.data_keys` (`filterSummaryForTicket`). Tiket + ringkasan terfilter dikirim ke LLM (`ticket_status` `ok`/`out_of_ticket`). Bila LLM mengembalikan `out_of_ticket`, teks LLM tidak dipakai dan diganti balasan off-topic deterministik. Untuk `needs_data=true`, balasan LLM melewati **grounding check angka** (`coachReplyGrounded`): angka persen/desimal/angka besar yang tidak ada di ringkasan (atau bilangan saran kecil seperti “5 menit”) ditolak → fallback deterministik.
+7. Output divalidasi (`ticket_status` `ok`/`out_of_ticket`, kompatibel dengan field lama `scope`; `reply` wajib, maksimal 2 saran, maksimal 60 kata, tanpa istilah medis terlarang). Bila gagal/timeout/key kosong, dipakai fallback.
+8. Pesan pengguna + balasan assistant disimpan dalam satu transaksi (`CreateExchange`), kecuali jawaban template penolakan/sapaan/data belum tersedia. Jalur krisis tidak menyimpan pesan; audit memakai `safety_events` (hanya nama aturan) yang dicatat oleh `SafetyService.RecordKeyword`.
 
 ### 19.3 Data yang dikirim ke LLM
 
@@ -2530,19 +2586,20 @@ Hanya objek berikut (contoh):
 }
 ```
 
-Tidak ada nama, email, catatan check-in, URL, nama situs, isi ketikan, atau data mentah per window. Untuk chat, riwayat dibatasi 6 pesan dan setiap pesan dipotong 400 karakter di prompt agar tetap ringkas.
+Tidak ada nama, email, catatan check-in, URL, nama situs, isi ketikan, atau data mentah per window. Untuk **chat**, ringkasan di atas disaring lagi sesuai `ticket.domains`: hanya field domain yang diizinkan yang dikirim (mis. tiket `activity` hanya `active_minutes`, `focus_minutes`, `target_minutes`, `progress_percent`, `target_reached`, `sessions_today`, `tab_switch_count`, `longest_focus_minutes`; tiket `app_info` tanpa angka apa pun selain metadata tanggal/baseline). Riwayat dibatasi 6 pesan dan setiap pesan dipotong 400 karakter di prompt agar tetap ringkas.
 
 ### 19.4 Guardrail & validasi output
 
-Prompt sistem meminta bahasa Indonesia yang hangat, maksimal ±120 kata, tanpa diagnosis/nasihat medis/obat, hanya merujuk angka input, memakai bahasa asosiasi (bukan sebab-akibat), dan menyebut “masih belajar baseline” bila data < 7 hari. Prompt chat juga memuat fakta singkat Mindscape, aturan cakupan, serta skema JSON dengan field `scope` (`on_topic`/`off_topic`); model diminta tidak menjawab pertanyaan di luar topik. Model diminta membalas JSON murni.
-
-Validasi server-side:
+Prompt sistem meminta bahasa Indonesia yang hangat, maksimal ±120 kata, tanpa diagnosis/nasihat medis/obat, hanya merujuk angka input, memakai bahasa asosiasi (bukan sebab-akibat), dan menyebut “masih belajar baseline” bila data < 7 hari. Prompt chat juga memuat **tiket jawaban** (JSON `kind`, `domains`, `needs_data`, `data_available`, `missing_data`), fakta singkat Mindscape, aturan cakupan, dan skema JSON dengan field `ticket_status` (`ok`/`out_of_ticket`). Model diminta menjawab hanya dalam cakupan tiket/data ringkasan dan membalas JSON murni. Validasi server-side:
 
 | Aturan | Perilaku |
 |---|---|
 | JSON valid (boleh dibungkus code fence) | Selain JSON → fallback |
-| `scope` chat harus `on_topic`/`off_topic` (kosong dianggap `on_topic` untuk kompatibilitas) | Nilai lain → fallback |
-| Chat `scope="off_topic"` | Teks LLM dibuang, diganti balasan off-topic deterministik |
+| `ticket_status` chat harus `ok`/`out_of_ticket` (field lama `scope` tetap diterima; kosong → `ok`) | Nilai lain → fallback |
+| Chat `ticket_status="out_of_ticket"` (atau `scope="off_topic"` lama) | Teks LLM dibuang, diganti balasan off-topic deterministik, tidak disimpan |
+| Tiket template-only (`app_info`/`greeting`/`off_topic`/`nonsense`/rekomendasi luar tiket) | LLM tidak dipanggil; template deterministik |
+| `needs_data=true` tetapi domain wajib kosong | LLM tidak dipanggil; template `data_unavailable`, tidak disimpan |
+| Grounding angka untuk `needs_data=true` | Angka persen/desimal/angka besar yang tidak ada di ringkasan (dan bukan bilangan saran kecil seperti “5 menit”/“4-7-8”) → fallback deterministik, `reason=ungrounded` |
 | `insight`/`reply` tidak kosong | Kosong → fallback |
 | `saran` maksimal 3, `alasan` maksimal 5 | Kelebihan dipotong |
 | Panjang teks ±120 kata | Dipotong pada batas kata |
@@ -2570,8 +2627,10 @@ Kartu bantuan memuat Kemenkes 119 ext. 8, darurat 112, dan saran menghubungi ora
 
 ### 19.7 Bukti pengujian
 
-- `services/coach_service_test.go`: deteksi krisis, validasi/penolakan output, `scope` chat (`off_topic`, kompatibilitas scope kosong), klasifikasi pesan aplikasi/off-topic/on-topic, jawaban scope deterministik, pemotongan kata/saran, fallback learning & tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient`, serta `GeminiClient` lewat server palsu (header key, path, tidak ada key di URL/body, error non-2xx).
-- `tests/coach_integration_test.go`: insight fallback + cache, chat thread baru/lanjutan, krisis tanpa LLM, validasi input, thread asing, consent, 401/405.
+- `services/coach_service_test.go`: deteksi krisis, validasi/penolakan output, `ticket_status` chat, klasifikasi pesan aplikasi/off-topic/on-topic, jawaban scope deterministik, aturan persistensi tiket, pemotongan kata/saran, fallback learning & tanpa data, model default `gemini-3.8-flash`, `NewGeminiClient`, serta `GeminiClient` lewat server palsu (header key, path, tidak ada key di URL/body, error non-2xx).
+- `services/coach_ticket_test.go`: korpus tiket (`greeting`, `app_info`, `off_topic`, `nonsense`, `recommendation`, `wellbeing`, `data_query`), ketersediaan data per domain, penyaringan ringkasan, grounding angka, parsing `ticket_status`, template sapaan/rekomendasi luar tiket/data belum tersedia.
+- `dto/coach_test.go`: mapping `ticket` pada response chat dan `domains` selalu array.
+- `tests/coach_integration_test.go`: insight fallback + cache, chat thread baru/lanjutan, krisis tanpa LLM + tiket `safety`, tiket template tanpa riwayat, pertanyaan data activity dengan ringkasan tersaring, pengguna baru → `data_unavailable` tanpa riwayat, validasi input, thread asing, consent, 401/405.
 - Seluruh test Phase 0–7 tetap lulus setelah route/limiter coach ditambahkan.
 
 ### 19.8 Batasan
@@ -2844,6 +2903,8 @@ Alur respons (`POST /quests/:id/respond` atau `POST /feedback`):
 - [x] Coach: pesan krisis tidak pernah dikirim ke LLM, tidak disimpan sebagai riwayat chat, dan mendapat kartu bantuan deterministik.
 - [x] Coach: consent `coach_llm` + `typing_dynamics`, rate limit per user, isolasi thread, dan validasi input teruji.
 - [x] Coach: response tanpa `user_id`, menyertakan `input_summary` dan disclaimer non-klinis.
+- [x] Coach: tiket jawaban deterministik (`ticket` di response) membatasi domain/data LLM; sapaan, aplikasi, off-topic, asbun, rekomendasi luar tiket, dan data belum tersedia dijawab template tanpa LLM.
+- [x] Coach: ringkasan chat disaring sesuai tiket, balasan berbasis data dicek grounding angkanya, dan jawaban template penolakan tidak disimpan ke riwayat.
 - [x] Safety: `GET /v1/safety/status`, `POST /v1/safety/help`, dan acknowledge terhubung serta memakai `user_id` dari sesi.
 - [x] Safety: pemicu mood ≤ 2 selama ≥ 3 hari + stres ≥ p90 personal (minimal 7 hari stres).
 - [x] Safety: kata kunci krisis pada chat dan catatan check-in memicu layar bantuan tanpa LLM.

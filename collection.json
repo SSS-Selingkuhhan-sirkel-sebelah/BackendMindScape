@@ -1111,7 +1111,7 @@
     },
     {
       "name": "11 — AI Coach",
-      "description": "Memerlukan `typing_dynamics` + `coach_llm`. LLM hanya menerima ringkasan\nangka; untuk chat ditambah pesan user dan riwayat pendek. Tidak ada nama,\nemail, catatan check-in, URL, atau data mentah.\n\n`fallback_used=true` bukan error: LLM tidak dikonfigurasi, timeout, output\ntidak valid, atau jalur krisis.",
+      "description": "Memerlukan `typing_dynamics` + `coach_llm`. LLM hanya menerima ringkasan\nangka; untuk chat ditambah pesan user dan riwayat pendek. Ringkasan chat\ndisaring sesuai tiket (`ticket.domains`). Tidak ada nama, email, catatan\ncheck-in, URL, atau data mentah.\n\nSetiap response chat memuat `ticket` (`kind`, `domains`, `handled_by`,\n`reason`). Sapaan, pertanyaan aplikasi, topik di luar cakupan, rekomendasi di\nluar tiket, dan pertanyaan data yang datanya belum tersedia dijawab template\ndeterministik tanpa LLM dan (kecuali `app_info`) tidak disimpan ke riwayat.\n\n`fallback_used=true` bukan error: LLM tidak dikonfigurasi, timeout, output\ntidak valid, dijawab template, atau jalur krisis.",
       "item": [
         {
           "name": "Insight harian",
@@ -1178,7 +1178,7 @@
                 "chat"
               ]
             },
-            "description": "Membuat thread baru karena `thread_id` tidak dikirim. `thread_id`\ndari response disimpan ke variabel untuk request lanjutan.\n\n- Pesan maksimal 1000 karakter.\n- Riwayat yang dikirim ke LLM maksimal 6 pesan terakhir.\n- Rate limit 12 pesan/menit/user.",
+            "description": "Membuat thread baru karena `thread_id` tidak dikirim. `thread_id`\ndari response disimpan ke variabel untuk request lanjutan.\n\n- Pesan maksimal 1000 karakter.\n- Riwayat yang dikirim ke LLM maksimal 4 pesan terakhir.\n- Rate limit 12 pesan/menit/user.\n- Response memuat `ticket` (`kind`, `domains`, `handled_by`, `reason`).\n  Untuk pesan wellbeing, `ticket.kind=wellbeing`; `domains` menentukan field\n  ringkasan yang boleh dibawa (`focus`, `checkin`, dst.).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"message\": \"Aku merasa fokusku menurun akhir-akhir ini.\"\n}",
@@ -1202,7 +1202,16 @@
                   "const body = pm.response.json() || {};",
                   "if (body.data && body.data.thread_id) {",
                   "  pm.collectionVariables.set(\"thread_id\", body.data.thread_id);",
-                  "}"
+                  "}",
+                  "const ticket = body.data && body.data.ticket;",
+                  "pm.test(\"Ticket berupa objek dengan kind & handled_by\", function () {",
+                  "  pm.expect(ticket).to.be.an(\"object\");",
+                  "  pm.expect(ticket.kind).to.be.a(\"string\");",
+                  "  pm.expect(ticket.handled_by).to.be.oneOf([\"llm\", \"template\"]);",
+                  "});",
+                  "pm.test(\"Ticket domains berupa array\", function () {",
+                  "  pm.expect(ticket && ticket.domains).to.be.an(\"array\");",
+                  "});"
                 ],
                 "type": "text/javascript"
               }
@@ -1231,7 +1240,7 @@
                 "chat"
               ]
             },
-            "description": "Melanjutkan thread dari variabel `thread_id`. Bila variabel kosong,\nserver membuat thread baru (tetap `200`).",
+            "description": "Melanjutkan thread dari variabel `thread_id`. Bila variabel kosong,\nserver membuat thread baru (tetap `200`). Response tetap memuat `ticket`\nyang menjelaskan cakupan jawaban.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"message\": \"Apa satu langkah kecil yang bisa aku coba?\",\n  \"thread_id\": \"{{thread_id}}\"\n}",
@@ -1250,6 +1259,189 @@
                 "exec": [
                   "pm.test(\"Status 200\", function () {",
                   "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const ticket = body.data && body.data.ticket;",
+                  "pm.test(\"Ticket berupa objek dengan kind & handled_by\", function () {",
+                  "  pm.expect(ticket).to.be.an(\"object\");",
+                  "  pm.expect(ticket.kind).to.be.a(\"string\");",
+                  "  pm.expect(ticket.handled_by).to.be.oneOf([\"llm\", \"template\"]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat — pertanyaan data",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/coach/chat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "chat"
+              ]
+            },
+            "description": "Pertanyaan data menerbitkan tiket `data_query` dan memeriksa\nketersediaan domain. Pada akun demo, `ticket.domains` memuat `activity`\ndan `input_summary` hanya membawa metrik aktivitas (tanpa stres/mood).\nPada akun tanpa data, server menjawab template `data_unavailable`\n(`handled_by=template`, `reason=data_unavailable`) tanpa memanggil LLM.\nJawaban template tidak disimpan ke riwayat chat.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Berapa waktu aktif saya hari ini?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const data = body.data || {};",
+                  "const ticket = data.ticket || {};",
+                  "pm.test(\"Ticket kind data_query\", function () {",
+                  "  pm.expect(ticket.kind).to.eql(\"data_query\");",
+                  "});",
+                  "pm.test(\"Ticket domains memuat activity\", function () {",
+                  "  pm.expect(ticket.domains || []).to.include(\"activity\");",
+                  "});",
+                  "pm.test(\"Handled_by valid\", function () {",
+                  "  pm.expect(ticket.handled_by).to.be.oneOf([\"llm\", \"template\"]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat — sapaan (template)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/coach/chat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "chat"
+              ]
+            },
+            "description": "Sapaan utuh diterbitkan sebagai tiket `greeting` dan dijawab\ntemplate deterministik tanpa memanggil LLM. Response memakai\n`fallback_used=true`, `ticket.handled_by=template`, `reason=greeting`,\ndan pasangan pesan tidak disimpan ke riwayat.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"halo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const ticket = body.data && body.data.ticket;",
+                  "pm.test(\"Ticket greeting dijawab template\", function () {",
+                  "  pm.expect(ticket).to.be.an(\"object\");",
+                  "  pm.expect(ticket.kind).to.eql(\"greeting\");",
+                  "  pm.expect(ticket.handled_by).to.eql(\"template\");",
+                  "  pm.expect(ticket.reason).to.eql(\"greeting\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Chat — di luar topik (template)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/coach/chat",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "coach",
+                "chat"
+              ]
+            },
+            "description": "Pertanyaan di luar cakupan diterbitkan sebagai tiket `off_topic`\ndan dijawab penolakan sopan deterministik tanpa LLM. Response memakai\n`ticket.handled_by=template`, `reason=off_topic`, dan tidak disimpan ke\nriwayat chat.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Kapan Indonesia merdeka?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json() || {};",
+                  "const ticket = body.data && body.data.ticket;",
+                  "pm.test(\"Ticket off_topic dijawab template\", function () {",
+                  "  pm.expect(ticket).to.be.an(\"object\");",
+                  "  pm.expect(ticket.kind).to.eql(\"off_topic\");",
+                  "  pm.expect(ticket.handled_by).to.eql(\"template\");",
+                  "  pm.expect(ticket.reason).to.eql(\"off_topic\");",
                   "});"
                 ],
                 "type": "text/javascript"

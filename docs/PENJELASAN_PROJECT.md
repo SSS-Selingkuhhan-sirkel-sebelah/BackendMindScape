@@ -896,8 +896,9 @@ AI Coach memanggil Gemini. Tetapi kalau:
 - output tidak lolos validasi,
 
 maka Coach mengembalikan **template deterministik** dengan
-`fallback_used=true`. Pertanyaan tentang Mindscape atau di luar topik memakai
-jawaban scope deterministik yang tidak membutuhkan LLM.
+`fallback_used=true`. Sapaan, pertanyaan tentang Mindscape, topik di luar
+cakupan, rekomendasi luar tiket, dan pertanyaan data yang belum tersedia
+memakai template deterministik yang tidak membutuhkan LLM.
 
 Artinya demo tidak pernah "kosong" hanya karena internet atau API key bermasalah.
 
@@ -1582,20 +1583,40 @@ POST /api/v1/coach/chat
 ```
 
 - Pesan maksimal 1000 karakter.
-- Riwayat maksimal 6 pesan.
+- Riwayat maksimal 4 pesan.
 - Thread hanya bisa dilanjutkan pemiliknya.
 - Rate limit per user.
-- Ada **gerbang scope** deterministik sebelum LLM. Pertanyaan tentang tujuan,
-  fitur, atau privasi Mindscape dijawab dengan fakta Mindscape; pertanyaan umum
-  di luar topik (misalnya “kapan Indonesia merdeka?”) ditolak dengan sopan dan
-  dialihkan ke refleksi wellbeing. Keduanya tidak memanggil LLM. Untuk pesan
-  lain, LLM diminta mengisi `scope: "on_topic"|"off_topic"`; bila menandai
-  `off_topic`, teks LLM diganti balasan deterministik yang sama.
+- Setiap pesan diberi **tiket jawaban** deterministik yang menjadi batas
+  cakupan untuk LLM. Response memuat `ticket` (`kind`, `domains`,
+  `handled_by`, `reason`):
+  - `app_info`: pertanyaan tentang tujuan, fitur, atau privasi Mindscape →
+    dijawab fakta Mindscape tanpa LLM.
+  - `greeting`: sapaan/penutup → template singkat tanpa LLM.
+  - `off_topic` / `nonsense`: pertanyaan umum di luar topik atau pesan asbun →
+    penolakan sopan dan pengalihan ke refleksi wellbeing tanpa LLM.
+  - `recommendation`: rekomendasi wellbeing umum boleh langsung ke LLM;
+    rekomendasi di luar data Mindscape (film, jurusan, saham, dll.) atau yang
+    merujuk data yang belum tersedia → template deterministik.
+  - `data_query`: pertanyaan metrik pengguna → cek ketersediaan domain dulu;
+    bila datanya kosong, template `data_unavailable` tanpa angka karangan.
+  - `wellbeing`: curhat/refleksi umum → LLM.
+- Ringkasan yang dikirim ke LLM **disaring** sesuai domain tiket. Tiket
+  `activity` hanya membawa metrik aktivitas, bukan skor stres/mood; tiket
+  `app_info` tidak membawa data pribadi.
+- LLM diminta mengisi `ticket_status: "ok"|"out_of_ticket"`. Bila
+  `out_of_ticket`, teks LLM diganti penolakan deterministik. Untuk tiket
+  berbasis data, angka balasan LLM dicek terhadap ringkasan (grounding):
+  persen/desimal/angka besar yang tidak ada di ringkasan ditolak → fallback
+  deterministik. Bilangan saran kecil yang wajar (mis. “5 menit”, “4-7-8”)
+  diizinkan.
+- Jawaban template penolakan/sapaan/rekomendasi luar tiket/data belum tersedia
+  tidak disimpan ke riwayat chat.
 - Model default Gemini: `gemini-3.8-flash` (diatur lewat `LLM_MODEL`).
 
 #### Apa yang dikirim ke LLM?
 
-Hanya **ringkasan angka terstruktur**:
+Hanya **ringkasan angka terstruktur**, dan untuk chat hanya field yang
+diizinkan tiket:
 
 - `stress_score`
 - `focus_score`
@@ -1606,6 +1627,8 @@ Hanya **ringkasan angka terstruktur**:
 - `forecast_risk`
 - `peak_distraction_hours`
 - `baseline_ready`
+- metrik activity (`active_minutes`, `focus_minutes`, `target_minutes`, dst.)
+- quest, jam emas/lesu, dan prakiraan burnout sesuai domain tiket
 
 Tidak ada:
 
@@ -1650,14 +1673,16 @@ Kalau LLM tidak tersedia, template deterministik membuat:
 - 1–3 saran,
 - alasan.
 
-Pertanyaan tentang aplikasi atau di luar topik tetap dijawab oleh gerbang scope
-deterministik, bukan template wellbeing, sehingga tidak ada jawaban mengarang.
-Hasilnya tetap bisa didemokan.
+Pertanyaan tentang aplikasi, sapaan, topik di luar cakupan, rekomendasi di luar
+tiket, atau pertanyaan data yang datanya belum tersedia tetap dijawab oleh
+template deterministik, bukan template wellbeing, sehingga tidak ada jawaban
+mengarang. Hasilnya tetap bisa didemokan.
 
 #### File utama
 
 - `services/coach_service.go`
 - `services/coach_scope.go`
+- `services/coach_ticket.go`
 - `services/llm_client.go`
 - `services/safety_keywords.go`
 - `repositories/coach_repository.go`
@@ -1668,8 +1693,9 @@ Hasilnya tetap bisa didemokan.
 
 > "AI Coach menganalisis data mentah."
 
-Tidak. Ia hanya menerima angka yang sudah diringkas. Ini membatasi risiko
-kebocoran dan membuat output lebih bisa dipertanggungjawabkan.
+Tidak. Ia hanya menerima angka yang sudah diringkas, dan untuk chat angkanya
+disaring lagi sesuai tiket domain pertanyaan. Ini membatasi risiko kebocoran
+dan membuat output lebih bisa dipertanggungjawabkan.
 
 > "Kalau LLM mati, fitur mati."
 
