@@ -703,7 +703,7 @@
                 "today"
               ]
             },
-            "description": "Response memuat skor stres/fokus/tidur/mood, deviasi sigma, faktor\nteratas, kondisi, tren maksimal 14 hari, satu kartu insight, dan\nexplainer “Kenapa saya bilang ini?”.\n\nStatus yang harus ditangani frontend:\n- `belum_ada_data`;\n- `belajar_baseline` (< 7 hari);\n- siap."
+            "description": "Response memuat skor stres/fokus/tidur/mood, deviasi sigma, faktor\nteratas, kondisi, tren maksimal 14 hari, satu kartu insight, dan\nexplainer “Kenapa saya bilang ini?”.\n\nStatus yang harus ditangani frontend:\n- `belum_ada_data`;\n- `belajar_baseline` (< 7 hari): `stress_score`, `focus_score`, dan\n  `deviation_sigma` bernilai `null`, `top_factors` kosong, `kondisi_baik`\n  tidak dipancarkan — tampilkan state belajar tanpa skor;\n- siap."
           },
           "response": [],
           "event": [
@@ -778,7 +778,7 @@
     },
     {
       "name": "07 — Focus DNA",
-      "description": "Klaster jam kerja deterministik (K-Means, k 2–4 via silhouette). Butuh\nminimal 5 hari aktif dalam 30 hari. Label jam emas/stabil/lesu adalah\nurutan relatif jam user, bukan norma populasi.",
+      "description": "Klaster jam kerja deterministik (K-Means, k 2–4 via silhouette). Butuh\nminimal 3 hari aktif dalam 30 hari dan minimal 2 jam berbeda. Label jam\nemas/stabil/lesu adalah urutan relatif jam user, bukan norma populasi.",
       "item": [
         {
           "name": "Focus DNA",
@@ -841,7 +841,7 @@
                 "forecast"
               ]
             },
-            "description": "- < 7 hari data → `belum_cukup_data`.\n- 7–13 hari → regresi linear.\n- ≥ 14 hari → Holt-Winters aditif musim 7 hari.\n- Target selalu 7 titik mulai besok relatif `generated_on`.\n- Komponen: stres 0.72, defisit tidur 0.18 (bila `checkin_data`),\n  defisit fokus 0.10.\n- Menyertakan `drivers`, `backtest_mae`, dan rentang kepercayaan."
+            "description": "- < 7 hari skor harian → `belum_cukup_data` + `days_needed` + `feedback`\n  early (data yang tersedia, tanpa proyeksi sementara).\n- Tanpa data sama sekali → `belum_ada_data` + `feedback`.\n- 7–13 hari → regresi linear.\n- ≥ 14 hari → Holt-Winters aditif musim 7 hari.\n- Target selalu 7 titik mulai besok relatif `generated_on`.\n- Komponen: stres 0.72, defisit tidur 0.18 (bila `checkin_data`),\n  defisit fokus 0.10. Hari tanpa `stress_score` tidak dipakai sebagai sampel\n  proyeksi (skor null sebelum baseline siap).\n- `drivers` (stres/tidur/mood/fokus) dan `feedback.highlights` tetap diisi\n  dari metrik tersedia saat early feedback; `checkin_data` di-mask bila dicabut.\n- Menyertakan `drivers`, `backtest_mae`, dan rentang kepercayaan."
           },
           "response": [],
           "event": [
@@ -868,7 +868,7 @@
     },
     {
       "name": "09 — Recharge Quest",
-      "description": "Maksimal 3 quest/hari, dipilih dengan Thompson Sampling dari katalog yang\ncocok dengan kondisi hari ini. Saat safety aktif, quest dijeda otomatis.\n\n**Penting:** `:id` pada respond adalah UUID `quest_log` (`log_id`), bukan\n`quests.id` katalog.",
+      "description": "Maksimal 3 quest/hari, dipilih dengan Thompson Sampling dari katalog yang\ncocok dengan kondisi hari ini. Saat safety aktif, quest dijeda otomatis.\nSaat baseline belum siap / belum ada data, quest dipilih dari katalog netral\ntanpa mengklaim kondisi `kondisi_baik`.\n\n**Penting:** `:id` pada respond adalah UUID `quest_log` (`log_id`), bukan\n`quests.id` katalog.",
       "item": [
         {
           "name": "Quest hari ini",

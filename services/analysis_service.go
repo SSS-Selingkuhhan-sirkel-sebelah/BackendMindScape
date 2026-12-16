@@ -346,7 +346,9 @@ func (s *AnalysisService) Recompute(ctx context.Context, in RecomputeInput) (*Re
 		summary := run.buildSummary(day, values, stressScore, focusScore, stressZ, factors, ready)
 		run.summaries = append(run.summaries, *summary)
 		run.conditions[key] = run.conditionRows(day, codes)
-		run.recentStress = append(run.recentStress, stressScore)
+		if ready {
+			run.recentStress = append(run.recentStress, stressScore)
+		}
 	}
 
 	run.baselinesOut = run.exportBaselines()
@@ -860,25 +862,31 @@ func (r *analysisRun) buildSummary(
 	factors []topFactor,
 	ready bool,
 ) *ml.DailySummary {
+	summary := &ml.DailySummary{
+		UserID:        r.userID,
+		SummaryDate:   day,
+		SleepHours:    optionalRounded(values, "sleep_hours", 1),
+		MoodAvg:       optionalRounded(values, "mood", 2),
+		TopFactors:    []byte("[]"),
+		BaselineReady: ready,
+		DataDays:      int32(r.dataDays),
+		Confidence:    confidenceForDays(r.dataDays),
+		ComputedAt:    time.Now().UTC().Truncate(time.Microsecond),
+	}
+	// Sebelum baseline siap, skor tidak ditampilkan sama sekali: tidak ada
+	// angka pengganti (mis. 35.02) yang bisa disalahartikan sebagai hasil.
+	if !ready {
+		return summary
+	}
 	factorsJSON, err := json.Marshal(factors)
 	if err != nil || len(factorsJSON) == 0 {
 		factorsJSON = []byte("[]")
 	}
-
-	return &ml.DailySummary{
-		UserID:         r.userID,
-		SummaryDate:    day,
-		StressScore:    floatPtr(roundTo(stressScore, 2)),
-		FocusScore:     floatPtr(roundTo(focusScore, 2)),
-		SleepHours:     optionalRounded(values, "sleep_hours", 1),
-		MoodAvg:        optionalRounded(values, "mood", 2),
-		DeviationSigma: floatPtr(roundTo(deviation, 2)),
-		TopFactors:     factorsJSON,
-		BaselineReady:  ready,
-		DataDays:       int32(r.dataDays),
-		Confidence:     confidenceForDays(r.dataDays),
-		ComputedAt:     time.Now().UTC().Truncate(time.Microsecond),
-	}
+	summary.StressScore = floatPtr(roundTo(stressScore, 2))
+	summary.FocusScore = floatPtr(roundTo(focusScore, 2))
+	summary.DeviationSigma = floatPtr(roundTo(deviation, 2))
+	summary.TopFactors = factorsJSON
+	return summary
 }
 
 func optionalRounded(values map[string]float64, code string, decimals int) *float64 {
@@ -948,7 +956,7 @@ func buildConditions(ready bool, stressZ float64, focusDrop bool, shortSleepDays
 	if ready && isBurnoutDrift(history) {
 		set["risiko_burnout_naik"] = true
 	}
-	if len(set) == 0 {
+	if len(set) == 0 && ready {
 		set["kondisi_baik"] = true
 	}
 

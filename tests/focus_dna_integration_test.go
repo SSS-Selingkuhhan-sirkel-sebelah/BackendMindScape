@@ -200,11 +200,12 @@ func TestFocusDNAFlow(t *testing.T) {
 		t.Fatalf("optimal_focus_minutes = %v, want 50", erinBody.OptimalFocusMinutes)
 	}
 
-	// Bob baru punya 3 hari: status belajar, bukan error.
+	// Bob punya 3 hari aktif dan 2 jam berbeda: sudah memenuhi ambang minimum.
 	bob, bobID := registerFocusDNAUser(t, app, "bob")
 	insertFocusDNARhythm(t, db, bobID, loc, today, 3,
-		focusDNASample{hour: 9, wpm: 55, errorRate: 0.04, pause: 280, tab: 2, idle: 0.10, scroll: 100},
-		focusDNASample{hour: 14, wpm: 48, errorRate: 0.06, pause: 330, tab: 3, idle: 0.15, scroll: 130},
+		focusDNASample{hour: 9, wpm: 58, errorRate: 0.035, pause: 260, tab: 2, idle: 0.09, scroll: 90},
+		focusDNASample{hour: 11, wpm: 52, errorRate: 0.05, pause: 300, tab: 2, idle: 0.12, scroll: 110},
+		focusDNASample{hour: 14, wpm: 44, errorRate: 0.08, pause: 380, tab: 4, idle: 0.18, scroll: 150},
 	)
 	resp, env = bob.do(t, "GET", "/api/v1/focus-dna", nil)
 	if resp.StatusCode != http.StatusOK {
@@ -212,16 +213,39 @@ func TestFocusDNAFlow(t *testing.T) {
 	}
 	var bobBody dto.FocusDNAResponse
 	env.into(t, &bobBody)
-	if bobBody.Status != "belum_cukup_data" || bobBody.Reason != "hari_aktif_kurang" {
-		t.Fatalf("status bob = %q/%q", bobBody.Status, bobBody.Reason)
+	if bobBody.Status != "siap" || bobBody.Reason != "" {
+		t.Fatalf("status bob = %q/%q, want siap", bobBody.Status, bobBody.Reason)
 	}
-	if bobBody.DaysNeeded != 2 || bobBody.ActiveDays != 3 {
-		t.Fatalf("days_needed=%d active_days=%d, want 2/3", bobBody.DaysNeeded, bobBody.ActiveDays)
+	if bobBody.MinActiveDays != 3 || bobBody.ActiveDays != 3 || bobBody.DaysNeeded != 0 {
+		t.Fatalf("min=%d active=%d days_needed=%d, want 3/3/0", bobBody.MinActiveDays, bobBody.ActiveDays, bobBody.DaysNeeded)
 	}
-	if len(bobBody.Clusters) != 0 || bobBody.Schedule != nil {
-		t.Fatalf("bob tidak boleh punya klaster/jadwal: %+v", bobBody)
+	if len(bobBody.Clusters) == 0 || bobBody.Schedule == nil {
+		t.Fatalf("bob dengan 3 hari aktif harus punya klaster/jadwal: %+v", bobBody)
 	}
-	assertCount(t, db, &ml.FocusCluster{}, bobID, 0, "focus clusters bob")
+	assertCount(t, db, &ml.FocusCluster{}, bobID, int64(bobBody.K), "focus clusters bob")
+
+	// Bob2 baru punya 2 hari aktif: masih kurang 1 hari.
+	bob2, bob2ID := registerFocusDNAUser(t, app, "bob2")
+	insertFocusDNARhythm(t, db, bob2ID, loc, today, 2,
+		focusDNASample{hour: 9, wpm: 55, errorRate: 0.04, pause: 280, tab: 2, idle: 0.10, scroll: 100},
+		focusDNASample{hour: 14, wpm: 48, errorRate: 0.06, pause: 330, tab: 3, idle: 0.15, scroll: 130},
+	)
+	resp, env = bob2.do(t, "GET", "/api/v1/focus-dna", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("focus-dna bob2 status = %d body=%s", resp.StatusCode, env.raw)
+	}
+	var bob2Body dto.FocusDNAResponse
+	env.into(t, &bob2Body)
+	if bob2Body.Status != "belum_cukup_data" || bob2Body.Reason != "hari_aktif_kurang" {
+		t.Fatalf("status bob2 = %q/%q", bob2Body.Status, bob2Body.Reason)
+	}
+	if bob2Body.DaysNeeded != 1 || bob2Body.ActiveDays != 2 || bob2Body.MinActiveDays != 3 {
+		t.Fatalf("days_needed=%d active_days=%d min=%d, want 1/2/3", bob2Body.DaysNeeded, bob2Body.ActiveDays, bob2Body.MinActiveDays)
+	}
+	if len(bob2Body.Clusters) != 0 || bob2Body.Schedule != nil {
+		t.Fatalf("bob2 tidak boleh punya klaster/jadwal: %+v", bob2Body)
+	}
+	assertCount(t, db, &ml.FocusCluster{}, bob2ID, 0, "focus clusters bob2")
 
 	// Carol tanpa data: 200 dengan status jelas.
 	carol, carolID := registerFocusDNAUser(t, app, "carol")
@@ -231,7 +255,7 @@ func TestFocusDNAFlow(t *testing.T) {
 	}
 	var carolBody dto.FocusDNAResponse
 	env.into(t, &carolBody)
-	if carolBody.Status != "belum_ada_data" || carolBody.DaysNeeded != 5 || carolBody.ActiveDays != 0 {
+	if carolBody.Status != "belum_ada_data" || carolBody.DaysNeeded != 3 || carolBody.ActiveDays != 0 {
 		t.Fatalf("status carol salah: %+v", carolBody)
 	}
 	assertCount(t, db, &ml.FocusCluster{}, carolID, 0, "focus clusters carol")

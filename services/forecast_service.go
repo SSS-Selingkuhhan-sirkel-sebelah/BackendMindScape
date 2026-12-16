@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/ehanz12/BackendMindScape/models/ml"
@@ -35,6 +36,16 @@ type ForecastDriver struct {
 	Delta     *float64 `json:"delta,omitempty"`
 }
 
+// ForecastFeedback merangkum data yang sudah tersedia saat proyeksi belum
+// bisa dibuat. Tidak berisi proyeksi atau skor karangan.
+type ForecastFeedback struct {
+	Code          string
+	Title         string
+	Message       string
+	AvailableDays int
+	Highlights    []string
+}
+
 // ForecastSummary merangkum arah risiko 7 hari.
 type ForecastSummary struct {
 	AverageRisk float64   `json:"average_risk"`
@@ -54,6 +65,7 @@ type ForecastResult struct {
 	HorizonDays  int
 	WindowDays   int
 	Summary      *ForecastSummary
+	Feedback     *ForecastFeedback
 	Drivers      []ForecastDriver
 	Points       []ForecastPoint
 	ResidualStd  float64
@@ -110,7 +122,11 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 		samples = append(samples, forecastSample{Date: summaries[i].SummaryDate, Value: load})
 	}
 	result.DataDays = len(samples)
-	if len(samples) == 0 {
+	result.Drivers = buildForecastDrivers(summaries, mask.checkin)
+	availableDays := countAvailableSummaryDays(summaries, mask.checkin)
+	if availableDays == 0 {
+		result.Status = ForecastStatusNoData
+		result.Feedback = buildForecastFeedback(availableDays, len(samples), summaries, mask.checkin)
 		// Jangan biarkan forecast lama tetap tampil saat data sudah tidak ada.
 		if err := s.repo.ReplaceDay(ctx, in.UserID, today, nil); err != nil {
 			return nil, utils.Internal(err)
@@ -120,6 +136,7 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 	if len(samples) < forecastMinLinear {
 		result.Status = ForecastStatusInsufficient
 		result.DaysNeeded = forecastMinLinear - len(samples)
+		result.Feedback = buildForecastFeedback(availableDays, len(samples), summaries, mask.checkin)
 		if err := s.repo.ReplaceDay(ctx, in.UserID, today, nil); err != nil {
 			return nil, utils.Internal(err)
 		}
@@ -134,6 +151,7 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 	if !ok {
 		result.Status = ForecastStatusInsufficient
 		result.DaysNeeded = forecastMinLinear - len(samples)
+		result.Feedback = buildForecastFeedback(availableDays, len(samples), summaries, mask.checkin)
 		return result, nil
 	}
 	if len(computation.Points) > forecastHorizon {
@@ -151,7 +169,6 @@ func (s *ForecastService) Get(ctx context.Context, in ForecastInput) (*ForecastR
 	result.ResidualStd = computation.ResidualStd
 	result.BacktestMAE = computation.BacktestMAE
 	result.BacktestDays = computation.BacktestDays
-	result.Drivers = buildForecastDrivers(summaries, mask.checkin)
 	result.Summary = summarizeForecast(computation.Points)
 
 	rows, err := forecastRows(in.UserID, today, computation, result.Drivers)
@@ -191,6 +208,104 @@ func dailyBurnoutLoad(summary *ml.DailySummary, includeSleep bool) (float64, boo
 	return clampFloat(total/weight, 0.01, 0.99), true
 }
 
+func summaryHasForecastData(summary *ml.DailySummary, includeCheckin bool) bool {
+	if summary == nil {
+		return false
+	}
+	if summary.StressScore != nil || summary.FocusScore != nil {
+		return true
+	}
+	if includeCheckin && (summary.SleepHours != nil || summary.MoodAvg != nil) {
+		return true
+	}
+	// Hari perilaku sebelum baseline siap belum punya skor, tetapi datanya
+	// tetap tercatat dan layak disebut sebagai early feedback.
+	return summary.DataDays > 0 && !summary.BaselineReady
+}
+
+func countAvailableSummaryDays(summaries []ml.DailySummary, includeCheckin bool) int {
+	count := 0
+	for i := range summaries {
+		if summaryHasForecastData(&summaries[i], includeCheckin) {
+			count++
+		}
+	}
+	return count
+}
+
+func buildForecastHighlights(summaries []ml.DailySummary, availableDays int, includeCheckin bool) []string {
+	highlights := make([]string, 0, 6)
+	if availableDays > 0 {
+		highlights = append(highlights, fmt.Sprintf("%d hari data sudah tercatat", availableDays))
+	}
+	recent := lastNSummaries(summaries, 7)
+	if value, ok := averageMetric(recent, func(s *ml.DailySummary) *float64 { return s.StressScore }); ok {
+		highlights = append(highlights, fmt.Sprintf("Rata-rata skor stres %s dari 100", formatMetric(value)))
+	}
+	if value, ok := averageMetric(recent, func(s *ml.DailySummary) *float64 { return s.FocusScore }); ok {
+		highlights = append(highlights, fmt.Sprintf("Rata-rata skor fokus %s dari 100", formatMetric(value)))
+	}
+	if includeCheckin {
+		if value, ok := averageMetric(recent, func(s *ml.DailySummary) *float64 { return s.SleepHours }); ok {
+			highlights = append(highlights, fmt.Sprintf("Rata-rata tidur %s jam", formatMetric(value)))
+		}
+		if value, ok := averageMetric(recent, func(s *ml.DailySummary) *float64 { return s.MoodAvg }); ok {
+			highlights = append(highlights, fmt.Sprintf("Rata-rata mood %s", formatMetric(value)))
+		}
+	}
+	return highlights
+}
+
+func buildForecastFeedback(
+	availableDays, sampleDays int,
+	summaries []ml.DailySummary,
+	includeCheckin bool,
+) *ForecastFeedback {
+	highlights := buildForecastHighlights(summaries, availableDays, includeCheckin)
+	if availableDays == 0 {
+		return &ForecastFeedback{
+			Code:          ForecastStatusNoData,
+			Title:         "Belum ada data untuk forecast",
+			Message:       fmt.Sprintf("Belum ada data harian yang bisa dirangkum. Isi check-in atau aktifkan Focus Room minimal %d hari agar forecast burnout bisa dihitung.", forecastMinLinear),
+			AvailableDays: 0,
+			Highlights:    highlights,
+		}
+	}
+
+	var latest *ml.DailySummary
+	if len(summaries) > 0 {
+		latest = &summaries[len(summaries)-1]
+	}
+	title := "Data forecast masih terbatas"
+	message := fmt.Sprintf(
+		"Forecast 7 hari membutuhkan minimal %d hari skor harian; saat ini baru tersedia %d hari. Terus isi check-in dan aktifkan Focus Room agar proyeksi bisa dihitung.",
+		forecastMinLinear, sampleDays,
+	)
+	if sampleDays == 0 && latest != nil && !latest.BaselineReady {
+		title = "Baseline masih dipelajari"
+		remaining := baselineMinDays - int(latest.DataDays)
+		if remaining < 1 {
+			remaining = 1
+		}
+		message = fmt.Sprintf(
+			"Kamu sudah punya %d hari data. Skor stres dan fokus masih dipelajari dan akan tersedia setelah baseline siap (sekitar %d hari lagi). Forecast 7 hari membutuhkan minimal %d hari skor harian.",
+			availableDays, remaining, forecastMinLinear,
+		)
+	} else if sampleDays == 0 {
+		message = fmt.Sprintf(
+			"Kamu sudah punya %d hari data, tetapi belum ada skor harian yang bisa dipakai untuk proyeksi. Forecast 7 hari membutuhkan minimal %d hari skor harian.",
+			availableDays, forecastMinLinear,
+		)
+	}
+	return &ForecastFeedback{
+		Code:          "data_terbatas",
+		Title:         title,
+		Message:       message,
+		AvailableDays: availableDays,
+		Highlights:    highlights,
+	}
+}
+
 func buildForecastDrivers(summaries []ml.DailySummary, includeSleep bool) []ForecastDriver {
 	if len(summaries) == 0 {
 		return []ForecastDriver{}
@@ -198,7 +313,7 @@ func buildForecastDrivers(summaries []ml.DailySummary, includeSleep bool) []Fore
 	last7 := lastNSummaries(summaries, 7)
 	prev7 := previousNSummaries(summaries, 7, 7)
 
-	drivers := make([]ForecastDriver, 0, 3)
+	drivers := make([]ForecastDriver, 0, 4)
 	if value, ok := averageMetric(last7, func(s *ml.DailySummary) *float64 { return s.StressScore }); ok {
 		driver := ForecastDriver{
 			Factor:    "stress_score",
@@ -224,6 +339,20 @@ func buildForecastDrivers(summaries []ml.DailySummary, includeSleep bool) []Fore
 			delta := roundTo(value-previous, 2)
 			driver.Delta = &delta
 			driver.Direction = directionForDelta(delta, 0.3, -0.3)
+		}
+		drivers = append(drivers, driver)
+	}
+	if value, ok := averageMetric(last7, func(s *ml.DailySummary) *float64 { return s.MoodAvg }); includeSleep && ok {
+		driver := ForecastDriver{
+			Factor:    "mood_avg",
+			Label:     "Mood rata-rata",
+			Direction: "stabil",
+			Value:     roundTo(value, 2),
+		}
+		if previous, ok := averageMetric(prev7, func(s *ml.DailySummary) *float64 { return s.MoodAvg }); ok {
+			delta := roundTo(value-previous, 2)
+			driver.Delta = &delta
+			driver.Direction = directionForDelta(delta, 0.2, -0.2)
 		}
 		drivers = append(drivers, driver)
 	}

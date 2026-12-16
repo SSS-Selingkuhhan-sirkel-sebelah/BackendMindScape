@@ -21,6 +21,16 @@ type ForecastDriverResponse struct {
 	Delta     *float64 `json:"delta,omitempty"`
 }
 
+// ForecastFeedbackResponse merangkum data yang tersedia saat proyeksi belum
+// bisa dibuat (bukan proyeksi sementara).
+type ForecastFeedbackResponse struct {
+	Code          string   `json:"code"`
+	Title         string   `json:"title"`
+	Message       string   `json:"message"`
+	AvailableDays int      `json:"available_days"`
+	Highlights    []string `json:"highlights"`
+}
+
 // ForecastSummaryResponse merangkum arah risiko 7 hari.
 type ForecastSummaryResponse struct {
 	AverageRisk float64 `json:"average_risk"`
@@ -32,20 +42,21 @@ type ForecastSummaryResponse struct {
 
 // ForecastResponse adalah payload GET /v1/forecast (F10).
 type ForecastResponse struct {
-	Status       string                   `json:"status"`
-	GeneratedOn  string                   `json:"generated_on"`
-	Method       string                   `json:"method,omitempty"`
-	DataDays     int                      `json:"data_days"`
-	DaysNeeded   int                      `json:"days_needed,omitempty"`
-	HorizonDays  int                      `json:"horizon_days"`
-	WindowDays   int                      `json:"window_days"`
-	Summary      *ForecastSummaryResponse `json:"summary,omitempty"`
-	Drivers      []ForecastDriverResponse `json:"drivers"`
-	Forecast     []ForecastPointResponse  `json:"forecast"`
-	ResidualStd  float64                  `json:"residual_std,omitempty"`
-	BacktestMAE  *float64                 `json:"backtest_mae,omitempty"`
-	BacktestDays int                      `json:"backtest_days,omitempty"`
-	Disclaimer   string                   `json:"disclaimer"`
+	Status       string                    `json:"status"`
+	GeneratedOn  string                    `json:"generated_on"`
+	Method       string                    `json:"method,omitempty"`
+	DataDays     int                       `json:"data_days"`
+	DaysNeeded   int                       `json:"days_needed,omitempty"`
+	HorizonDays  int                       `json:"horizon_days"`
+	WindowDays   int                       `json:"window_days"`
+	Summary      *ForecastSummaryResponse  `json:"summary,omitempty"`
+	Feedback     *ForecastFeedbackResponse `json:"feedback,omitempty"`
+	Drivers      []ForecastDriverResponse  `json:"drivers"`
+	Forecast     []ForecastPointResponse   `json:"forecast"`
+	ResidualStd  float64                   `json:"residual_std,omitempty"`
+	BacktestMAE  *float64                  `json:"backtest_mae,omitempty"`
+	BacktestDays int                       `json:"backtest_days,omitempty"`
+	Disclaimer   string                    `json:"disclaimer"`
 }
 
 // FromForecast memetakan hasil service ke response API.
@@ -72,6 +83,19 @@ func FromForecast(result *services.ForecastResult) ForecastResponse {
 			PeakDate:    result.Summary.PeakDate.Format("2006-01-02"),
 			Direction:   result.Summary.Direction,
 			RiskLevel:   result.Summary.RiskLevel,
+		}
+	}
+	if result.Feedback != nil {
+		highlights := result.Feedback.Highlights
+		if highlights == nil {
+			highlights = []string{}
+		}
+		out.Feedback = &ForecastFeedbackResponse{
+			Code:          result.Feedback.Code,
+			Title:         result.Feedback.Title,
+			Message:       result.Feedback.Message,
+			AvailableDays: result.Feedback.AvailableDays,
+			Highlights:    highlights,
 		}
 	}
 	for _, driver := range result.Drivers {

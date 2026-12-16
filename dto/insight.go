@@ -55,11 +55,11 @@ type BaselineResponse struct {
 // InsightSummaryResponse adalah ringkasan harian yang aman ditampilkan.
 type InsightSummaryResponse struct {
 	SummaryDate    string              `json:"summary_date"`
-	StressScore    *float64            `json:"stress_score,omitempty"`
-	FocusScore     *float64            `json:"focus_score,omitempty"`
+	StressScore    *float64            `json:"stress_score"`
+	FocusScore     *float64            `json:"focus_score"`
 	SleepHours     *float64            `json:"sleep_hours,omitempty"`
 	MoodAvg        *float64            `json:"mood_avg,omitempty"`
-	DeviationSigma *float64            `json:"deviation_sigma,omitempty"`
+	DeviationSigma *float64            `json:"deviation_sigma"`
 	TopFactors     []TopFactorResponse `json:"top_factors"`
 	Conditions     []string            `json:"conditions"`
 	BaselineReady  bool                `json:"baseline_ready"`
@@ -114,9 +114,9 @@ type InsightCardResponse struct {
 // TrendPointResponse adalah satu titik pada tren 14 hari.
 type TrendPointResponse struct {
 	Date           string   `json:"date"`
-	StressScore    *float64 `json:"stress_score,omitempty"`
-	FocusScore     *float64 `json:"focus_score,omitempty"`
-	DeviationSigma *float64 `json:"deviation_sigma,omitempty"`
+	StressScore    *float64 `json:"stress_score"`
+	FocusScore     *float64 `json:"focus_score"`
+	DeviationSigma *float64 `json:"deviation_sigma"`
 	Conditions     []string `json:"conditions"`
 }
 

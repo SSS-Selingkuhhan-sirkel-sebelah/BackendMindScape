@@ -235,8 +235,8 @@ Urutan yang disarankan untuk user baru:
 2. **Check-in pertama** — mood wajib; energy/stress/tidur/tag opsional.
 3. **Pasang ekstensi Focus Room** — hanya mengirim agregat.
 4. **Dashboard** — akan menampilkan status “belajar baseline” sampai 7 hari data.
-5. **Focus DNA** — butuh minimal 5 hari aktif.
-6. **Forecast** — butuh minimal 7 hari ringkasan.
+5. **Focus DNA** — butuh minimal 3 hari aktif.
+6. **Forecast** — butuh minimal 7 hari skor harian; sebelum itu tampilkan `feedback`.
 7. **Laporan mingguan** — `siap` setelah minimal 4 hari data.
 
 ### 4.5 Demo vs akun asli
@@ -529,7 +529,7 @@ stateDiagram-v2
 | State | Ciri response | UI |
 |---|---|---|
 | Belum ada data | `summary=null`, `trend=[]`, `insight.code=belum_ada_data` | Ajakan check-in / pasang ekstensi |
-| Belajar baseline | `summary.baseline_ready=false`, `insight.code=belajar_baseline` | Tampilkan skor sementara + sisa hari; jangan klaim anomali |
+| Belajar baseline | `summary.baseline_ready=false`, `insight.code=belajar_baseline`, `stress_score`/`focus_score`/`deviation_sigma` null | Jangan tampilkan skor; tampilkan sisa hari, data nyata (tidur/mood), dan ajakan isi data |
 | Siap | `baseline_ready=true`, insight kondisi | Tampilkan skor, tren, insight, explainer |
 | Data baru | `computed_at` maju setelah GET | Tampilkan ringkasan terbaru |
 | Consent berubah | Ringkasan dihitung ulang | Faktor yang dicabut hilang |
@@ -592,8 +592,8 @@ GET /api/v1/focus-dna
 | Status | Syarat | Tampilan |
 |---|---|---|
 | `belum_ada_data` | Tidak ada window | Ajakan mulai Focus Room |
-| `belum_cukup_data` | < 5 hari aktif dalam 30 hari | Progress + `days_needed` |
-| `siap` | ≥ 5 hari aktif | Klaster, jam emas/stabil/lesu, durasi, jadwal |
+| `belum_cukup_data` | < 3 hari aktif dalam 30 hari | Progress + `days_needed` |
+| `siap` | ≥ 3 hari aktif | Klaster, jam emas/stabil/lesu, durasi, jadwal |
 
 ### 9.3 Isi response yang dipakai UI
 
@@ -900,32 +900,35 @@ Alur:
 
 1. Cek consent `typing_dynamics`; baca status `checkin_data`.
 2. Ambil `daily_summary` 35 hari terakhir.
-3. Petakan setiap hari menjadi beban burnout 0–1:
+3. Petakan setiap hari menjadi beban burnout 0–1 (butuh `stress_score` non-null):
    - stres 0.72;
    - defisit tidur 0.18 (hanya bila `checkin_data`);
    - defisit fokus 0.10.
 4. Pilih metode:
-   - < 7 hari → `belum_cukup_data`;
+   - < 7 hari skor → `belum_cukup_data` + `feedback` early (data tersedia, tanpa proyeksi);
    - 7–13 hari → regresi linear;
    - ≥ 14 hari → Holt-Winters aditif musim 7 hari.
 5. Hasilkan 7 titik mulai **besok** relatif `generated_on`.
 6. Hitung rentang dari residual (`1.28 · σ · √h`, maksimal 0.35).
-7. Hitung `drivers` (stres/tidur/fokus 7 hari terakhir vs 7 hari sebelumnya) dan backtest MAE 7 hari.
+7. Hitung `drivers` (stres/tidur/mood/fokus 7 hari terakhir vs 7 hari sebelumnya) dan backtest MAE 7 hari.
 8. Ganti baris forecast untuk tanggal generate dalam satu transaksi.
+
+Saat data belum cukup, `drivers` dan `feedback.highlights` tetap diisi dari metrik yang tersedia (mis. rata-rata tidur/mood, dengan masking `checkin_data`) dan `feedback.message` menjelaskan tahap baseline. Tidak ada titik proyeksi sementara.
 
 ### 12.2 State dan tampilan
 
 | Status | Arti | UI |
 |---|---|---|
-| `belum_ada_data` | Belum ada ringkasan | Ajakan check-in/Focus Room |
-| `belum_cukup_data` | < 7 hari | Progress + `days_needed`; jangan gambar grafik kosong |
+| `belum_ada_data` | Belum ada ringkasan | Ajakan check-in/Focus Room + `feedback.message` |
+| `belum_cukup_data` | < 7 hari skor | Progress + `days_needed` + `feedback` (judul, pesan, `available_days`, `highlights`); jangan gambar grafik kosong |
 | `siap` | 7 titik tersedia | Grafik + rentang + faktor + disclaimer |
 
 Elemen yang ditampilkan:
 
 - `summary.average_risk`, `peak_risk`, `peak_date`, `direction`, `risk_level`;
 - `forecast[].target_date`, `burnout_risk`, `risk_lower`, `risk_upper`;
-- `drivers` dengan arah `naik`/`turun`/`stabil`;
+- `feedback` saat belum siap: `code`, `title`, `message`, `available_days`, `highlights`;
+- `drivers` dengan arah `naik`/`turun`/`stabil` (tersedia juga saat early feedback);
 - `backtest_mae` (opsional, untuk transparansi);
 - `disclaimer`.
 
@@ -1401,10 +1404,10 @@ dengan `details.signal`.
 
 ## 20. Edge case dan invariant
 
-1. **User baru tanpa data**: dashboard `summary=null`, forecast `belum_ada_data`, Focus DNA `belum_ada_data`, weekly `belum_ada_data`, quest default `kondisi_baik`. Semua `200`, bukan error.
-2. **Belajar baseline**: < 7 hari data; dashboard menampilkan `belajar_baseline`, tidak mengklaim anomali.
-3. **Focus DNA**: butuh ≥ 5 hari aktif dalam 30 hari; snapshot dihitung ulang saat data/consent berubah.
-4. **Forecast**: < 7 hari `belum_cukup_data`; 7–13 linear; ≥ 14 Holt-Winters. Target selalu 7 hari ke depan dari `generated_on`.
+1. **User baru tanpa data**: dashboard `summary=null`, forecast `belum_ada_data` dengan `feedback`, Focus DNA `belum_ada_data`, weekly `belum_ada_data`, quest memakai katalog netral tanpa kondisi `kondisi_baik`. Semua `200`, bukan error.
+2. **Belajar baseline**: < 7 hari data; dashboard menampilkan `belajar_baseline`, skor `null`, tidak mengklaim anomali maupun `kondisi_baik`.
+3. **Focus DNA**: butuh ≥ 3 hari aktif dalam 30 hari (dan ≥ 2 jam berbeda); snapshot dihitung ulang saat data/consent berubah.
+4. **Forecast**: < 7 hari skor `belum_cukup_data` + `feedback`; 7–13 linear; ≥ 14 Holt-Winters. Target selalu 7 hari ke depan dari `generated_on`.
 5. **Weekly**: < 4 hari `belum_cukup_data`; 0 hari `belum_ada_data`.
 6. **Quest**: maksimal 3/hari; idempoten; `done` terminal; status sama tidak menambah pull.
 7. **Safety**: aktif sampai di-acknowledge; `mood_streak` didedupe per hari referensi.

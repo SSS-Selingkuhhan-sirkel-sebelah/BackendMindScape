@@ -3,6 +3,7 @@ package dto
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +184,54 @@ func TestFromTodayMapsDashboard(t *testing.T) {
 	}
 	if _, leaked := raw["user_id"]; leaked {
 		t.Fatal("response today tidak boleh memuat user_id")
+	}
+}
+
+func TestFromTodayLearningBaselineScoresNull(t *testing.T) {
+	day := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	resp := FromToday(&services.TodayResult{
+		Date: day,
+		Summary: &ml.DailySummary{
+			SummaryDate:   day,
+			TopFactors:    json.RawMessage(`[]`),
+			BaselineReady: false,
+			DataDays:      3,
+			ComputedAt:    day,
+		},
+		Trend: []services.TrendPoint{{
+			Date:       day,
+			Conditions: []string{},
+		}},
+		Insight: services.MainInsight{Code: "belajar_baseline", Tone: "netral"},
+	})
+	if resp.Summary.StressScore != nil || resp.Summary.FocusScore != nil || resp.Summary.DeviationSigma != nil {
+		t.Fatalf("skor belajar baseline harus null: %+v", resp.Summary)
+	}
+	if len(resp.Summary.Conditions) != 0 {
+		t.Fatalf("kondisi belajar baseline harus kosong: %v", resp.Summary.Conditions)
+	}
+
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var raw struct {
+		Summary map[string]json.RawMessage   `json:"summary"`
+		Trend   []map[string]json.RawMessage `json:"trend"`
+	}
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	for _, key := range []string{"stress_score", "focus_score", "deviation_sigma"} {
+		if string(raw.Summary[key]) != "null" {
+			t.Errorf("summary.%s harus JSON null, dapat %s", key, raw.Summary[key])
+		}
+		if len(raw.Trend) != 1 || string(raw.Trend[0][key]) != "null" {
+			t.Errorf("trend.%s harus JSON null, dapat %v", key, raw.Trend)
+		}
+	}
+	if strings.Contains(string(encoded), "kondisi_baik") {
+		t.Fatalf("respons belajar baseline tidak boleh memuat kondisi_baik: %s", encoded)
 	}
 }
 

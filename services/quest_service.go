@@ -123,8 +123,17 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 		return nil, err
 	}
 	conditions := sortQuestConditions(conditionCodes(todayInsight.Conditions))
-	if len(conditions) == 0 {
-		conditions = []string{"kondisi_baik"}
+	selectionConditions := conditions
+	learningFallback := false
+	if len(selectionConditions) == 0 {
+		selectionConditions = []string{"kondisi_baik"}
+		if todayInsight.Summary != nil && todayInsight.Summary.BaselineReady {
+			conditions = selectionConditions
+		} else {
+			// Baseline belum siap (atau belum ada data): pilih quest netral
+			// tanpa mengklaim kondisi_baik sebagai kondisi hari ini.
+			learningFallback = true
+		}
 	}
 	result.Conditions = conditions
 
@@ -149,8 +158,8 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 	}
 
 	candidates := make([]questCandidate, 0, len(catalog))
-	conditionSet := make(map[string]bool, len(conditions))
-	for _, condition := range conditions {
+	conditionSet := make(map[string]bool, len(selectionConditions))
+	for _, condition := range selectionConditions {
 		conditionSet[condition] = true
 	}
 	for _, quest := range catalog {
@@ -175,7 +184,7 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 	}
 
 	rng := rand.New(rand.NewSource(questSeed(in.UserID, today, bucket)))
-	selected := rankQuestCandidates(candidates, conditions, rng, QuestDailyLimit)
+	selected := rankQuestCandidates(candidates, selectionConditions, rng, QuestDailyLimit)
 	if len(selected) == 0 {
 		return result, nil
 	}
@@ -185,6 +194,9 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 	newArms := make([]quests.BanditArm, 0, len(selected))
 	for _, ranked := range selected {
 		condition := firstMatchingCondition(ranked.Candidate.Conditions, conditionSet)
+		if learningFallback {
+			condition = ""
+		}
 		explanation := questExplanation{
 			Method:      "thompson_sampling",
 			Condition:   condition,
@@ -198,6 +210,9 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 			SleepHours:  sleepHours,
 			Note:        "Dipilih dengan Thompson Sampling dari katalog yang cocok dengan kondisi hari ini.",
 		}
+		if learningFallback {
+			explanation.Note = "Dipilih dengan Thompson Sampling dari katalog quest netral karena baseline masih dipelajari."
+		}
 		rawExplanation, err := json.Marshal(explanation)
 		if err != nil {
 			return nil, utils.Internal(err)
@@ -207,15 +222,21 @@ func (s *QuestService) Today(ctx context.Context, in QuestTodayInput) (*QuestTod
 			coachText = ranked.Candidate.Quest.Description
 		}
 		trigger := quests.QuestTriggerDailyPlan
-		conditionPtr := condition
-		if conditionPtr == "" {
-			conditionPtr = conditions[0]
+		var conditionPtr *string
+		if !learningFallback {
+			displayCondition := condition
+			if displayCondition == "" && len(conditions) > 0 {
+				displayCondition = conditions[0]
+			}
+			if displayCondition != "" {
+				conditionPtr = &displayCondition
+			}
 		}
 		logs = append(logs, quests.QuestLog{
 			ID:            uuid.New(),
 			UserID:        in.UserID,
 			QuestID:       ranked.Candidate.Quest.ID,
-			ConditionCode: &conditionPtr,
+			ConditionCode: conditionPtr,
 			Source:        quests.QuestSourceDaily,
 			TriggerType:   &trigger,
 			IssuedDate:    today,

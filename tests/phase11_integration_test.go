@@ -121,6 +121,53 @@ func TestPhase11ForecastQuestWeekly(t *testing.T) {
 	}
 	assertCount(t, db, &ml.Forecast{}, userID, 7, "forecast setelah GET ulang")
 
+	// Early feedback: data 3 hari, skor belum ada (baseline belum siap).
+	early, earlyID := registerPhase11User(t, app, "early")
+	seedPhase11EarlySummaries(t, db, earlyID, 3)
+	resp, env = early.do(t, "GET", "/api/v1/forecast", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("forecast early = %d body=%s", resp.StatusCode, env.raw)
+	}
+	var earlyForecast struct {
+		Status     string `json:"status"`
+		DataDays   int    `json:"data_days"`
+		DaysNeeded int    `json:"days_needed"`
+		Forecast   []any  `json:"forecast"`
+		Feedback   *struct {
+			Code          string   `json:"code"`
+			Title         string   `json:"title"`
+			Message       string   `json:"message"`
+			AvailableDays int      `json:"available_days"`
+			Highlights    []string `json:"highlights"`
+		} `json:"feedback"`
+		Drivers []struct {
+			Factor string `json:"factor"`
+		} `json:"drivers"`
+	}
+	env.into(t, &earlyForecast)
+	if earlyForecast.Status != "belum_cukup_data" || len(earlyForecast.Forecast) != 0 {
+		t.Fatalf("forecast early tidak boleh memproyeksikan: %+v", earlyForecast)
+	}
+	if earlyForecast.Feedback == nil || earlyForecast.Feedback.Code != "data_terbatas" ||
+		earlyForecast.Feedback.AvailableDays != 3 || earlyForecast.Feedback.Message == "" {
+		t.Fatalf("feedback early tidak lengkap: %+v", earlyForecast.Feedback)
+	}
+	highlights := strings.Join(earlyForecast.Feedback.Highlights, "|")
+	if !strings.Contains(highlights, "3 hari data") || !strings.Contains(highlights, "tidur") {
+		t.Fatalf("highlights early tidak informatif: %s", highlights)
+	}
+	driverFactors := make([]string, 0, len(earlyForecast.Drivers))
+	for _, driver := range earlyForecast.Drivers {
+		driverFactors = append(driverFactors, driver.Factor)
+		if driver.Factor == "stress_score" || driver.Factor == "focus_score" {
+			t.Fatalf("driver skor tidak boleh ada sebelum baseline siap: %+v", earlyForecast.Drivers)
+		}
+	}
+	if !strings.Contains(strings.Join(driverFactors, ","), "sleep_hours") {
+		t.Fatalf("driver tidur harus tersedia di early feedback: %v", driverFactors)
+	}
+	assertCount(t, db, &ml.Forecast{}, earlyID, 0, "forecast early tidak boleh dipersist")
+
 	// F12/X7: laporan mingguan.
 	resp, env = user.do(t, "GET", "/api/v1/reflection/weekly", nil)
 	if resp.StatusCode != http.StatusOK {
@@ -329,6 +376,38 @@ func registerPhase11User(t *testing.T, app *fiber.App, suffix string) (*testClie
 		t.Fatalf("user id %s tidak valid: %v", suffix, err)
 	}
 	return client, id
+}
+
+func seedPhase11EarlySummaries(t *testing.T, db *gorm.DB, userID uuid.UUID, days int) {
+	t.Helper()
+
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	now := time.Now().In(loc)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	computedAt := time.Now().UTC()
+	for offset := days - 1; offset >= 0; offset-- {
+		day := today.AddDate(0, 0, -offset)
+		index := days - offset
+		sleep := 6.2 + float64(index)*0.2
+		mood := 3.2 + float64(index)*0.1
+		summary := ml.DailySummary{
+			ID:            uuid.New(),
+			UserID:        userID,
+			SummaryDate:   day,
+			SleepHours:    &sleep,
+			MoodAvg:       &mood,
+			TopFactors:    json.RawMessage(`[]`),
+			BaselineReady: false,
+			DataDays:      int32(index),
+			ComputedAt:    computedAt,
+		}
+		if err := db.Create(&summary).Error; err != nil {
+			t.Fatalf("seed early summary %s: %v", day.Format("2006-01-02"), err)
+		}
+	}
 }
 
 func seedPhase11Summaries(t *testing.T, db *gorm.DB, userID uuid.UUID, days int) {

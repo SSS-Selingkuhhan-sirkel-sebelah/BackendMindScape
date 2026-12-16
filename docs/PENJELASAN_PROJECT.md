@@ -1391,7 +1391,10 @@ Response berisi:
 - `trend`: 14 hari terakhir.
 - `insight`: satu kartu utama (kode, judul, pesan, tone).
 - `explainer`: daftar faktor "Kenapa saya bilang ini?".
-- `learning_baseline`: true bila data masih < 7 hari.
+- `learning_baseline`: true bila data masih < 7 hari; selama itu
+  `stress_score`, `focus_score`, dan `deviation_sigma` bernilai `null`
+  (bukan angka sementara), `top_factors` kosong, dan `kondisi_baik` tidak
+  dipancarkan.
 - `disclaimer`.
 
 Dashboard **tidak selalu menghitung ulang**. Ia membaca `daily_summary`
@@ -1511,7 +1514,7 @@ Dari z dan data pendukung, sistem menentukan kondisi:
 | `fokus_drop` | baseline siap dan fokus turun > 1σ pada jam yang sama, 2 hari berturut-turut |
 | `kurang_tidur` | tidur < 6 jam, 2 hari berturut-turut |
 | `risiko_burnout_naik` | naik ≥ 4 poin dengan skor ≥ 55, atau dua hari terakhir ≥ 55 dan rata-rata ≥ 60 |
-| `kondisi_baik` | tidak ada kondisi lain |
+| `kondisi_baik` | baseline siap dan tidak ada kondisi lain |
 
 Catatan jujur: `beban_tinggi` ada di katalog `condition_labels` dan urutan
 kondisi, tetapi **belum dipicu oleh mesin analisis saat ini**. Jangan
@@ -1522,8 +1525,12 @@ mengklaim fitur itu aktif sebelum ada aturan yang mengisinya.
 Baseline butuh minimal **7 hari** data. Sebelum itu:
 
 - `baseline_ready = false`
+- `stress_score`, `focus_score`, dan `deviation_sigma` disimpan `NULL`,
+  `top_factors = []`, dan `kondisi_baik` tidak dipancarkan (kondisi berbasis
+  data nyata seperti `kurang_tidur` tetap bisa muncul)
 - Dashboard menampilkan "Masih belajar baseline"
-- Sistem tidak mengklaim penyimpangan
+- Sistem tidak mengklaim penyimpangan maupun menampilkan skor parsial
+- Quest memakai katalog netral tanpa mengklaim `kondisi_baik`
 
 Ini penting secara etika: jangan menyebut sesuatu "anomali" kalau belum punya
 pembanding yang cukup.
@@ -1822,7 +1829,7 @@ eksplisit membuat request yang sama menghasilkan klaster yang sama.
 #### Minimal data
 
 - 30 hari window.
-- Minimal 5 hari aktif.
+- Minimal 3 hari aktif.
 - Minimal 2 jam berbeda (`focusDNAMinK`), agar K-Means punya bahan.
 
 Kalau kurang, response `belum_cukup_data` dengan `days_needed`.
@@ -1889,12 +1896,18 @@ dinormalisasi ulang.
 
 **Langkah 2 — pilih metode**
 
-| Jumlah data | Metode |
+| Jumlah hari skor harian | Metode |
 |---|---|
-| 0 | `belum_ada_data` |
-| 1–6 | `belum_cukup_data` |
+| 0 (tanpa data sama sekali) | `belum_ada_data` + `feedback` |
+| 1–6 | `belum_cukup_data` + `days_needed` + `feedback` early |
 | 7–13 | regresi linear |
 | ≥ 14 | Holt-Winters aditif musim 7 hari |
+
+Karena skor stres/fokus baru tersedia setelah baseline siap, proyeksi linear
+baru bisa terbentuk setelah terkumpul 7 hari skor harian. Sebelum itu response
+tidak membuat proyeksi sementara; `feedback` menjelaskan data yang sudah ada
+(jumlah hari, rata-rata tidur/mood sesuai consent) dan `drivers` diisi dari
+metrik yang tersedia.
 
 Holt-Winters dipakai karena ritme kerja biasanya berbeda antara hari kerja dan
 akhir pekan. Musim 7 hari menangkap pola itu.
@@ -1928,7 +1941,11 @@ Response menyertakan faktor pendorong:
 
 - stres rata-rata 7 hari vs 7 hari sebelumnya,
 - tidur rata-rata (bila consent),
+- mood rata-rata (bila consent),
 - fokus rata-rata.
+
+`drivers` juga diisi saat early feedback, hanya dari metrik yang benar-benar
+tersedia.
 
 **Langkah 7 — persistensi**
 
@@ -1952,8 +1969,9 @@ disclaimer.
 
 > "Kalau data 3 hari, sistem mengarang forecast."
 
-Tidak. Status `belum_cukup_data` dan `days_needed` dikembalikan. Forecast lama
-dihapus agar tidak menampilkan prediksi basi.
+Tidak. Status `belum_cukup_data` dan `days_needed` dikembalikan bersama
+`feedback` dari data yang tersedia; `forecast=[]` dan tidak ada proyeksi
+sementara. Forecast lama dihapus agar tidak menampilkan prediksi basi.
 
 ---
 

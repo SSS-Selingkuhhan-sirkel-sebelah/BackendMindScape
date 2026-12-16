@@ -226,6 +226,12 @@ func TestInsightTodayFlow(t *testing.T) {
 	if bobResp.Summary == nil || bobResp.Summary.BaselineReady {
 		t.Fatalf("bob seharusnya masih belajar baseline: %+v", bobResp.Summary)
 	}
+	if bobResp.Summary.StressScore != nil || bobResp.Summary.FocusScore != nil || bobResp.Summary.DeviationSigma != nil {
+		t.Fatalf("skor bob sebelum baseline siap harus null: %+v", bobResp.Summary)
+	}
+	if len(bobResp.Summary.Conditions) != 0 {
+		t.Fatalf("kondisi bob sebelum baseline siap harus kosong: %v", bobResp.Summary.Conditions)
+	}
 	if bobResp.Insight.Code != "belajar_baseline" || bobResp.Insight.Tone != "netral" {
 		t.Fatalf("insight bob salah: %+v", bobResp.Insight)
 	}
@@ -234,6 +240,11 @@ func TestInsightTodayFlow(t *testing.T) {
 	}
 	if len(bobResp.Trend) != 3 {
 		t.Fatalf("tren bob = %d, want 3 (tidak boleh melihat data Alice)", len(bobResp.Trend))
+	}
+	for _, point := range bobResp.Trend {
+		if point.StressScore != nil || point.FocusScore != nil {
+			t.Fatalf("tren sebelum baseline siap tidak boleh memuat skor: %+v", point)
+		}
 	}
 	if bobResp.Insight.Message == "" || !strings.Contains(bobResp.Insight.Message, "hari") {
 		t.Fatalf("pesan learning baseline tidak informatif: %s", bobResp.Insight.Message)

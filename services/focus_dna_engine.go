@@ -15,7 +15,7 @@ import (
 // bukan ambang klinis.
 const (
 	FocusDNADays          = 30
-	FocusDNAMinActiveDays = 5
+	FocusDNAMinActiveDays = 3
 	focusDNAMinK          = 2
 	focusDNAMaxK          = 4
 	focusDNAMaxIterations = 60

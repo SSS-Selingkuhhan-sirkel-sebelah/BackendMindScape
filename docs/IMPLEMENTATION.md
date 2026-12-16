@@ -256,7 +256,7 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `tests/safety_integration_test.go` | **Integration** F8: status awal tanpa data, tombol manual + acknowledge, mood streak 3 hari + stres ≥ p90 personal, dedupe event harian, kata kunci pada catatan check-in (raw text tidak disimpan), kata kunci chat mencatat event, acknowledge lintas user 404, ketersediaan tanpa consent, validasi trigger/field asing/UUID, 401, dan 405. |
 | `dto/privacy_test.go` | Unit test konfirmasi `HAPUS` (case-insensitive, trim) dan penolakan konfirmasi kosong/salah. |
 | `tests/privacy_integration_test.go` | **Integration** F13: konfirmasi wajib, field asing ditolak, penghapusan akun + check-in/consent/sesi/coach/safety, cookie dibersihkan, access & refresh token lama tidak valid, isolasi user lain, katalog global tetap, 401, dan 405. |
-| `services/forecast_engine_test.go` | Unit test F10: metode linear untuk 7–13 hari, Holt-Winters untuk ≥ 14 hari, rentang `lower ≤ value ≤ upper`, nilai 0–1, backtest MAE 7 hari, data kurang, dan masking defisit tidur saat consent dicabut. |
+| `services/forecast_engine_test.go` | Unit test F10: metode linear untuk 7–13 hari, Holt-Winters untuk ≥ 14 hari, rentang `lower ≤ value ≤ upper`, nilai 0–1, backtest MAE 7 hari, data kurang, early feedback tanpa skor, `drivers` tidur/mood, dan masking check-in saat consent dicabut. |
 | `services/quest_engine_test.go` | Unit test F11: `sampleBeta` 0–1, alpha tinggi lebih sering menang, satu quest per kondisi, batas 3, determinisme seed, bucket waktu, dan reward. |
 | `dto/quest_test.go` | Unit test normalisasi aksi Indonesia/Inggris, penolakan aksi tak dikenal, dan validasi `quest_log_id` UUID. |
 | `tests/phase11_integration_test.go` | **Integration** F10/F11/F12/X7: forecast Holt-Winters 7 titik + persistensi idempoten, laporan mingguan + 2 refleksi, quest harian + penjelasan, feedback/respond/idempoten/done terminal, safety pause + acknowledge, validasi aksi/UUID/metode, isolasi user, dan consent typing. |
@@ -896,6 +896,7 @@ Catatan:
 - `insight` berisi tepat satu pesan utama. `tone` bernilai `tenang`, `netral`, atau `perhatian` agar UI dapat memilih warna non-alarmis.
 - `explainer.factors` adalah bahan kartu “Kenapa saya bilang ini?” (F14): setiap faktor memuat nilai hari ini, baseline, dan deviasi sigma.
 - Saat `summary.baseline_ready=false`, `insight.code` menjadi `belajar_baseline` dan pesan menyebut sisa hari yang dibutuhkan; aplikasi tidak mengklaim anomali.
+- Sebelum baseline siap, `stress_score`, `focus_score`, dan `deviation_sigma` bernilai `null` (tidak ada angka pengganti seperti 35.02/71.98), `top_factors` kosong, dan `kondisi_baik` tidak dipancarkan. UI menampilkan state belajar, bukan skor sementara.
 - User tanpa data menerima `200` dengan `summary: null`, `trend: []`, dan `insight.code: belum_ada_data`.
 - Response tidak memuat `user_id` maupun data mentah.
 
@@ -914,7 +915,7 @@ Cookie: ms_at=...
     "timezone": "Asia/Jakarta",
     "data_label": "demo_sintetis",
     "active_days": 30,
-    "min_active_days": 5,
+    "min_active_days": 3,
     "days_needed": 0,
     "distinct_hours": 4,
     "k": 2,
@@ -952,7 +953,7 @@ Cookie: ms_at=...
 ```
 
 Catatan:
-- `status` bernilai `siap`, `belum_cukup_data` (butuh ≥ 5 hari aktif dalam 30 hari), atau `belum_ada_data`. Status data kurang tetap `200`, bukan error.
+- `status` bernilai `siap`, `belum_cukup_data` (butuh ≥ 3 hari aktif dalam 30 hari), atau `belum_ada_data`. Status data kurang tetap `200`, bukan error.
 - `silhouette` + `quality` (`tinggi`/`sedang`/`rendah`) memberi tahu seberapa terpisah klaster; `nil`/`rendah` berarti ritme belum kuat.
 - `golden_hours`, `stable_hours`, `sluggish_hours` berasal dari urutan skor fokus klaster (tertinggi → `jam_emas`). Label adalah peringkat jam user sendiri.
 - `optimal_focus_minutes` memakai median `planned_minutes` sesi fokus selesai 90 hari (`duration_source="sesi_fokus"`) bila ada; jika tidak, estimasi dari skor (`estimasi_skor`).
@@ -1360,7 +1361,36 @@ GET /api/v1/forecast
 }
 ```
 
-Bila data < 7 hari: `status=belum_cukup_data`, `days_needed` terisi, `forecast=[]`. Bila tidak ada data: `status=belum_ada_data`.
+Bila data < 7 hari: `status=belum_cukup_data`, `days_needed` terisi, `forecast=[]`, dan `feedback` menjelaskan data yang sudah tersedia tanpa membuat proyeksi sementara:
+
+```json
+{
+  "data": {
+    "status": "belum_cukup_data",
+    "generated_on": "2026-12-13",
+    "data_days": 0,
+    "days_needed": 7,
+    "horizon_days": 7,
+    "window_days": 35,
+    "feedback": {
+      "code": "data_terbatas",
+      "title": "Baseline masih dipelajari",
+      "message": "Kamu sudah punya 3 hari data. Skor stres dan fokus masih dipelajari dan akan tersedia setelah baseline siap (sekitar 4 hari lagi). Forecast 7 hari membutuhkan minimal 7 hari skor harian.",
+      "available_days": 3,
+      "highlights": ["3 hari data sudah tercatat", "Rata-rata tidur 6.4 jam", "Rata-rata mood 3.5"]
+    },
+    "drivers": [
+      { "factor": "sleep_hours", "label": "Tidur rata-rata", "direction": "stabil", "value": 6.4 },
+      { "factor": "mood_avg", "label": "Mood rata-rata", "direction": "stabil", "value": 3.5 }
+    ],
+    "forecast": [],
+    "disclaimer": "Forecast ini adalah proyeksi statistik dari data perilaku agregat, bukan diagnosis medis dan bukan prediksi pasti."
+  },
+  "error": null
+}
+```
+
+Bila tidak ada data sama sekali: `status=belum_ada_data`, `forecast=[]`, `feedback.code=belum_ada_data`. Early feedback hanya memakai metrik yang consent-nya aktif dan tidak pernah membuat titik proyeksi. Karena skor stres/fokus baru tersedia setelah baseline siap, proyeksi linear baru dapat terbentuk ketika sudah terkumpul 7 hari skor harian.
 
 ### 5.17 Quest hari ini (F11)
 
@@ -2013,7 +2043,8 @@ menggantung).
 | `GET /focus-dna` (demo 30 hari) | `200`, `status=siap`, `data_label=demo_sintetis`, `k=2`, silhouette 0.661 (`tinggi`), jam emas `[9,11]`, lesu `[14,16]` |
 | `GET /focus-dna` ulang tanpa data baru | `200`, `computed_at` tidak berubah (snapshot dipakai) |
 | `GET /focus-dna` setelah window/consent berubah | `200`, `computed_at` maju dan snapshot dihitung ulang |
-| `GET /focus-dna` user 3 hari | `200`, `status=belum_cukup_data`, `days_needed=2` |
+| `GET /focus-dna` user 3 hari | `200`, `status=siap`, `min_active_days=3`, klaster + jadwal |
+| `GET /focus-dna` user 2 hari | `200`, `status=belum_cukup_data`, `days_needed=1` |
 | `GET /focus-dna` user tanpa data | `200`, `status=belum_ada_data`, tanpa klaster/jadwal |
 | `GET /focus-dna` setelah consent `tab_activity` dicabut | `200`, `tab_leave_count` hilang dari `explainer.features_used` dan klaster |
 | `GET /focus-dna` tanpa consent typing | `403 CONSENT_REQUIRED`, `details.signal=typing_dynamics` |
@@ -2034,7 +2065,8 @@ menggantung).
 | Access/refresh token lama setelah hapus | `401`, sesi tidak dapat dilanjutkan |
 | `GET /forecast` (21+ hari data) | `200`, `status=siap`, `method=holt_winters`, 7 titik + rentang, `drivers` + `backtest_mae` |
 | `GET /forecast` ulang | `200`, tetap 7 baris untuk tanggal generate (idempoten) |
-| `GET /forecast` data < 7 hari / tanpa data | `200`, `belum_cukup_data` + `days_needed` / `belum_ada_data` tanpa prediksi basi |
+| `GET /forecast` data < 7 hari / tanpa data | `200`, `belum_cukup_data` + `days_needed` + `feedback` (data tersedia) / `belum_ada_data` tanpa prediksi basi |
+| `GET /forecast` 3 hari tanpa skor (baseline belum siap) | `200`, `belum_cukup_data`, `feedback.code=data_terbatas`, `drivers` tidur/mood, `forecast=[]` |
 | `GET /forecast` tanpa consent typing | `403 CONSENT_REQUIRED`, `details.signal=typing_dynamics` |
 | `GET /quests/today` | `200`, maksimal 3 quest, `coach_text` + `explanation` terisi |
 | `GET /quests/today` ulang | `200`, `log_id` sama, tidak ada baris baru |
@@ -2084,7 +2116,7 @@ menggantung).
 30. **Cache insight coach** disimpan per user di `coach_messages`. Cache fallback dihitung ulang saat LLM tersedia, sehingga demo yang dimulai tanpa key dapat menjadi LLM-backed setelah key diisi tanpa menghapus data.
 31. **Safety net mencatat `safety_events` tanpa teks pengguna.** Pemicu keyword pada chat/catatan, mood streak, dan tombol manual disimpan sebagai audit. `matched_rule` hanya berisi nama aturan; deteksi kata kunci tetap bukan alat skrining klinis dan tidak menangkap semua kasus.
 32. **Forecast memakai data sintetis untuk evaluasi.** Backtest MAE dihitung dari 7 hari terakhir deret user, tetapi validasi kualitas keseluruhan baru memakai data sintetis demo. Ini bukan validasi klinis dan tidak boleh dipresentasikan sebagai akurasi medis.
-33. **Forecast membutuhkan riwayat minimal 7 hari.** Untuk akun baru, response adalah state `belum_cukup_data`/`belum_ada_data`, bukan error. Holt-Winters baru aktif pada ≥ 14 hari; sebelumnya memakai regresi linear.
+33. **Forecast membutuhkan riwayat minimal 7 hari skor harian.** Untuk akun baru, response adalah state `belum_cukup_data`/`belum_ada_data`, bukan error. Saat baseline belum siap, response menyertakan `feedback` dari data yang tersedia tanpa proyeksi sementara. Holt-Winters baru aktif pada ≥ 14 hari; sebelumnya memakai regresi linear.
 34. **Quest adalah saran ringan, bukan terapi.** Pemilihan Thompson Sampling belajar dari respons, tetapi katalog quest adalah konten tim dan tidak divalidasi klinis. Tidak ada streak, peringkat, atau pesan kegagalan; maksimal 3 quest/hari.
 35. **Laporan mingguan tidak memakai LLM.** Ringkasan dan pertanyaan refleksi dibangun dengan template deterministik dari angka minggu itu. Ini menjaga stabilitas demo dan menghindari klaim yang tidak dapat dipertanggungjawabkan.
 
@@ -2341,6 +2373,8 @@ Bobot stres (total 1.0, **bukan ambang klinis**): `error_rate` 0.20, `typing_wpm
 
 Bobot fokus: `error_rate` 0.25, `typing_wpm` 0.20, `tab_leave_count` 0.20, `pause_ms_median` 0.15, `idle_ratio` 0.10, `scroll_velocity` 0.10.
 
+Sebelum `baseline_ready=true`, skor stres/fokus **tidak disimpan** (`NULL`). Baseline tetap diperbarui setiap hari, tetapi output skor baru diterbitkan setelah ambang baseline siap agar angka parsial tidak disalahartikan sebagai hasil analisis.
+
 ### 16.3 Aturan kondisi
 
 | Kode | Aturan yang diterapkan |
@@ -2349,7 +2383,7 @@ Bobot fokus: `error_rate` 0.25, `typing_wpm` 0.20, `tab_leave_count` 0.20, `paus
 | `fokus_drop` | baseline siap **dan** jam yang sama turun `> 1σ` pada dua hari berturut-turut |
 | `kurang_tidur` | `sleep_hours < 6` selama dua hari berturut-turut |
 | `risiko_burnout_naik` | baseline siap **dan** stres naik ≥ 4 poin tiga hari berturut-turut (skor ≥ 55), atau stres tinggi bertahan ≥ 2 hari dengan rata-rata ≥ 60 |
-| `kondisi_baik` | tidak ada pemicu lain |
+| `kondisi_baik` | baseline siap **dan** tidak ada pemicu lain; tidak dipancarkan saat masih belajar baseline |
 
 `beban_tinggi` sudah ada di katalog `condition_labels`, tetapi belum dipakai karena sumber datanya (kapasitas jam emas) baru tersedia di Phase 7.
 
@@ -2424,7 +2458,7 @@ Urutan prioritas insight: `stres_tinggi` → `risiko_burnout_naik` → `fokus_dr
 
 ### 17.5 Learning baseline dan user tanpa data
 
-- `summary.baseline_ready=false` → `learning_baseline=true`, insight `belajar_baseline`, pesan menyebut sisa hari yang dibutuhkan.
+- `summary.baseline_ready=false` → `learning_baseline=true`, insight `belajar_baseline`, pesan menyebut sisa hari yang dibutuhkan. `stress_score`, `focus_score`, `deviation_sigma`, dan `top_factors` tidak diisi; `conditions` kosong kecuali kondisi berbasis data nyata seperti `kurang_tidur`.
 - Belum ada data sama sekali → `200`, `summary=null`, `trend=[]`, insight `belum_ada_data`.
 - Keduanya bukan error; dashboard tetap dapat merender empty/learning state.
 
@@ -2521,7 +2555,7 @@ Perhitungan ulang dipicu bila:
 | Status | Alasan | Yang dikembalikan |
 |---|---|---|
 | `belum_ada_data` | tidak ada window 30 hari | `days_needed=5`, tanpa klaster/jadwal |
-| `belum_cukup_data` | `< 5` hari aktif (`hari_aktif_kurang`) | `days_needed = 5 − active_days` |
+| `belum_cukup_data` | `< 3` hari aktif (`hari_aktif_kurang`) | `days_needed = 3 − active_days` |
 | `belum_cukup_data` | `< 2` jam berbeda / fitur tidak tersedia / profil identik | tanpa klaster/jadwal |
 | `siap` | semua syarat terpenuhi | klaster, jam, durasi, jadwal |
 

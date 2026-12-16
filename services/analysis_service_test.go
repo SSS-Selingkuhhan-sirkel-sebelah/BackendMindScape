@@ -84,8 +84,13 @@ func TestBuildConditions(t *testing.T) {
 	}
 
 	learning := buildConditions(false, 3.0, true, 0, []float64{50, 55, 60})
-	if len(learning) != 1 || learning[0] != "kondisi_baik" {
-		t.Fatalf("saat belajar baseline hanya kondisi_baik, dapat %v", learning)
+	if len(learning) != 0 {
+		t.Fatalf("saat belajar baseline tidak boleh ada kondisi, dapat %v", learning)
+	}
+
+	learningSleep := buildConditions(false, 3.0, true, 2, []float64{50, 55, 60})
+	if len(learningSleep) != 1 || learningSleep[0] != "kurang_tidur" {
+		t.Fatalf("saat belajar baseline hanya kondisi berbasis data yang boleh muncul, dapat %v", learningSleep)
 	}
 
 	good := buildConditions(true, 0.2, false, 0, []float64{50, 50, 50})
@@ -320,6 +325,36 @@ func TestBuildMainInsight(t *testing.T) {
 	got = buildMainInsight(summary, []string{"kondisi_baik"}, nil)
 	if got.Code != "kondisi_baik" || got.Tone != "tenang" {
 		t.Fatalf("kondisi baik = %+v", got)
+	}
+}
+
+func TestBuildSummaryHidesScoresBeforeBaselineReady(t *testing.T) {
+	day := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	sleep := 7.0
+	run := &analysisRun{dataDays: 3}
+	factors := []topFactor{{Code: "typing_wpm", Label: "Kecepatan mengetik turun", Value: 50, Baseline: 50, DeviationSigma: 0}}
+
+	learning := run.buildSummary(day, map[string]float64{"sleep_hours": sleep, "mood": 3}, 35.02, 71.98, 0, factors, false)
+	if learning.StressScore != nil || learning.FocusScore != nil || learning.DeviationSigma != nil {
+		t.Fatalf("skor sebelum baseline siap harus null: stress=%v focus=%v sigma=%v",
+			learning.StressScore, learning.FocusScore, learning.DeviationSigma)
+	}
+	if learning.BaselineReady || learning.DataDays != 3 {
+		t.Fatalf("status baseline salah: ready=%v days=%d", learning.BaselineReady, learning.DataDays)
+	}
+	if string(learning.TopFactors) != "[]" {
+		t.Fatalf("top_factors sebelum siap harus kosong: %s", learning.TopFactors)
+	}
+	if learning.SleepHours == nil || *learning.SleepHours != 7.0 || learning.MoodAvg == nil || *learning.MoodAvg != 3 {
+		t.Fatalf("metrik nyata tetap harus tersimpan: sleep=%v mood=%v", learning.SleepHours, learning.MoodAvg)
+	}
+
+	ready := run.buildSummary(day, map[string]float64{"sleep_hours": sleep, "mood": 3}, 64.2, 48.6, 1.24, factors, true)
+	if ready.StressScore == nil || *ready.StressScore != 64.2 || ready.FocusScore == nil || *ready.FocusScore != 48.6 {
+		t.Fatalf("skor setelah baseline siap harus terisi: stress=%v focus=%v", ready.StressScore, ready.FocusScore)
+	}
+	if ready.DeviationSigma == nil || *ready.DeviationSigma != 1.24 || string(ready.TopFactors) == "[]" {
+		t.Fatalf("deviasi/faktor setelah siap harus terisi: sigma=%v factors=%s", ready.DeviationSigma, ready.TopFactors)
 	}
 }
 

@@ -2,6 +2,7 @@ package services
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +86,76 @@ func TestComputeForecastInsufficientData(t *testing.T) {
 	}
 	if _, ok := computeForecastSeries(samples, forecastHorizon); ok {
 		t.Fatal("forecast seharusnya gagal dengan data < 7 hari")
+	}
+}
+
+func TestBuildForecastFeedbackNoData(t *testing.T) {
+	feedback := buildForecastFeedback(0, 0, nil, true)
+	if feedback.Code != ForecastStatusNoData || feedback.AvailableDays != 0 {
+		t.Fatalf("feedback tanpa data salah: %+v", feedback)
+	}
+	if len(feedback.Highlights) != 0 || feedback.Message == "" || feedback.Title == "" {
+		t.Fatalf("feedback tanpa data harus punya pesan jelas: %+v", feedback)
+	}
+}
+
+func TestBuildForecastFeedbackEarlyBaseline(t *testing.T) {
+	sleep := 6.4
+	mood := 3.5
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var summaries []ml.DailySummary
+	for i := 0; i < 3; i++ {
+		sleepDay := sleep + float64(i)*0.1
+		moodDay := mood + float64(i)*0.1
+		summaries = append(summaries, ml.DailySummary{
+			SummaryDate:   base.AddDate(0, 0, i),
+			SleepHours:    &sleepDay,
+			MoodAvg:       &moodDay,
+			BaselineReady: false,
+			DataDays:      int32(i + 1),
+		})
+	}
+
+	available := countAvailableSummaryDays(summaries, true)
+	if available != 3 {
+		t.Fatalf("available days = %d, want 3", available)
+	}
+	feedback := buildForecastFeedback(available, 0, summaries, true)
+	if feedback.Code != "data_terbatas" || feedback.Title != "Baseline masih dipelajari" || feedback.AvailableDays != 3 {
+		t.Fatalf("feedback early baseline salah: %+v", feedback)
+	}
+	joined := strings.Join(feedback.Highlights, "|")
+	for _, want := range []string{"3 hari data", "Rata-rata tidur", "Rata-rata mood"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("highlight tidak memuat %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "stres") || strings.Contains(joined, "fokus") {
+		t.Fatalf("skor yang belum tersedia tidak boleh muncul di highlight: %s", joined)
+	}
+
+	drivers := buildForecastDrivers(summaries, true)
+	foundSleep, foundMood := false, false
+	for _, driver := range drivers {
+		if driver.Factor == "sleep_hours" {
+			foundSleep = true
+		}
+		if driver.Factor == "mood_avg" {
+			foundMood = true
+		}
+		if driver.Factor == "stress_score" || driver.Factor == "focus_score" {
+			t.Fatalf("driver skor kosong tidak boleh muncul: %+v", driver)
+		}
+	}
+	if !foundSleep || !foundMood {
+		t.Fatalf("driver tidur/mood harus tersedia: %+v", drivers)
+	}
+
+	// Tanpa consent check-in, metrik check-in tidak boleh muncul di feedback/driver.
+	masked := buildForecastFeedback(available, 0, summaries, false)
+	maskedJoined := strings.Join(masked.Highlights, "|")
+	if strings.Contains(maskedJoined, "tidur") || strings.Contains(maskedJoined, "mood") {
+		t.Fatalf("feedback membocorkan data check-in tanpa consent: %s", maskedJoined)
 	}
 }
 
