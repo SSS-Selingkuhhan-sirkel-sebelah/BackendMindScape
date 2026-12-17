@@ -41,7 +41,8 @@ func (r *AnalysisRepository) ListWindows(ctx context.Context, userID uuid.UUID, 
 func (r *AnalysisRepository) ListCheckins(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]checkins.Checkin, error) {
 	var rows []checkins.Checkin
 	err := r.db.WithContext(ctx).
-		Where("user_id = ? AND checkin_date >= ? AND checkin_date <= ?", userID, from, to).
+		Where("user_id = ? AND checkin_date >= ? AND checkin_date <= ?",
+			userID, from.Format("2006-01-02"), to.Format("2006-01-02")).
 		Order("checkin_date ASC").
 		Find(&rows).Error
 	return rows, err
@@ -67,7 +68,8 @@ func (r *AnalysisRepository) GetSummary(ctx context.Context, userID uuid.UUID, d
 func (r *AnalysisRepository) ListSummaries(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]ml.DailySummary, error) {
 	var rows []ml.DailySummary
 	err := r.db.WithContext(ctx).
-		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?", userID, from, to).
+		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?",
+			userID, from.Format("2006-01-02"), to.Format("2006-01-02")).
 		Order("summary_date ASC").
 		Find(&rows).Error
 	return rows, err
@@ -77,7 +79,8 @@ func (r *AnalysisRepository) ListSummaries(ctx context.Context, userID uuid.UUID
 func (r *AnalysisRepository) ListConditions(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]ml.DailyCondition, error) {
 	var rows []ml.DailyCondition
 	err := r.db.WithContext(ctx).
-		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?", userID, from, to).
+		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?",
+			userID, from.Format("2006-01-02"), to.Format("2006-01-02")).
 		Order("summary_date ASC, condition_code ASC").
 		Find(&rows).Error
 	return rows, err

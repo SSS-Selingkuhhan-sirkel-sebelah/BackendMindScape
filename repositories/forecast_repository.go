@@ -22,7 +22,8 @@ func NewForecastRepository(db *gorm.DB) *ForecastRepository {
 func (r *ForecastRepository) ListSummaries(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]ml.DailySummary, error) {
 	var rows []ml.DailySummary
 	err := r.db.WithContext(ctx).
-		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?", userID, from, to).
+		Where("user_id = ? AND summary_date >= ? AND summary_date <= ?",
+			userID, from.Format("2006-01-02"), to.Format("2006-01-02")).
 		Order("summary_date ASC").
 		Find(&rows).Error
 	return rows, err

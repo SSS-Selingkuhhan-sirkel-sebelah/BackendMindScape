@@ -98,6 +98,12 @@ type demoFactor struct {
 	DeviationSigma float64 `json:"deviation_sigma"`
 }
 
+// calendarDate menormalkan tanggal lokal ke midnight UTC agar kolom DATE di
+// PostgreSQL tidak bergeser mundur 1 hari saat sesi DB memakai timezone UTC.
+func calendarDate(d time.Time) time.Time {
+	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+}
+
 // buildDemoData menghasilkan 30 hari data sintetis yang konsisten:
 // check-in, feature window, ringkasan harian, baseline, klaster fokus,
 // forecast, dan quest. Semua nilai berasal dari pola yang sama sehingga
@@ -201,10 +207,11 @@ func buildDemoData(
 			return nil, fmt.Errorf("gagal membentuk top_factors demo: %w", err)
 		}
 
+		calDate := calendarDate(d.date)
 		summary := ml.DailySummary{
 			ID:             uuid.New(),
 			UserID:         userID,
-			SummaryDate:    d.date,
+			SummaryDate:    calDate,
 			StressScore:    floatPtr(round2(d.stress)),
 			FocusScore:     floatPtr(round2(d.focus)),
 			SleepHours:     floatPtr(round1(d.sleep)),
@@ -228,7 +235,7 @@ func buildDemoData(
 		for _, code := range d.conditions {
 			data.conditions = append(data.conditions, ml.DailyCondition{
 				UserID:        userID,
-				SummaryDate:   d.date,
+				SummaryDate:   calDate,
 				ConditionCode: code,
 			})
 		}
@@ -242,7 +249,7 @@ func buildDemoData(
 		data.checkins = append(data.checkins, checkins.Checkin{
 			ID:          uuid.New(),
 			UserID:      userID,
-			CheckinDate: d.date,
+			CheckinDate: calDate,
 			Mood:        mood,
 			Energy:      &energy,
 			StressSelf:  &stressSelf,
@@ -389,7 +396,7 @@ func buildDemoActivity(
 		hourIndex[key] = len(hourly)
 		hourly = append(hourly, activity.Hourly{
 			UserID:         userID,
-			ActivityDate:   date,
+			ActivityDate:   calendarDate(date),
 			Hour:           int16(hour),
 			ActiveSeconds:  seconds,
 			TabSwitchCount: switches,
@@ -414,7 +421,7 @@ func buildDemoActivity(
 			sessions = append(sessions, activity.Session{
 				ID:             uuid.New(),
 				UserID:         userID,
-				SessionDate:    date,
+				SessionDate:    calendarDate(date),
 				StartedAt:      start.UTC(),
 				LastSeenAt:     end.UTC(),
 				EndedAt:        timePtr(end.UTC()),
@@ -747,6 +754,7 @@ func windowFocusProxy(w focus.FeatureWindow) float64 {
 
 func buildForecasts(userID uuid.UUID, today time.Time, latestStress float64) []ml.Forecast {
 	drivers := json.RawMessage(`[{"factor":"sleep_hours","direction":"turun"},{"factor":"stress_score","direction":"naik"}]`)
+	calToday := calendarDate(today)
 	out := make([]ml.Forecast, 0, 7)
 	for i := 1; i <= 7; i++ {
 		risk := clampFloat(0.40+0.055*float64(i)+(latestStress-50)/350, 0.05, 0.95)
@@ -755,8 +763,8 @@ func buildForecasts(userID uuid.UUID, today time.Time, latestStress float64) []m
 		out = append(out, ml.Forecast{
 			ID:          uuid.New(),
 			UserID:      userID,
-			GeneratedOn: today,
-			TargetDate:  today.AddDate(0, 0, i),
+			GeneratedOn: calToday,
+			TargetDate:  calToday.AddDate(0, 0, i),
 			BurnoutRisk: round3(risk),
 			RiskLower:   floatPtr(round3(lower)),
 			RiskUpper:   floatPtr(round3(upper)),
@@ -820,7 +828,7 @@ func buildQuestLogs(userID uuid.UUID, days []*demoDay, questIDs map[string]int16
 				QuestID:      questID,
 				Source:       quests.QuestSourceDaily,
 				TriggerType:  questTriggerPtr(quests.QuestTriggerDailyPlan),
-				IssuedDate:   d.date,
+				IssuedDate:   calendarDate(d.date),
 				TimeBucket:   bucket.timeBucket,
 				Status:       status,
 				ShownAt:      shownAt.UTC(),
