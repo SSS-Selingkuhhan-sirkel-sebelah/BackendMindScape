@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -157,6 +158,17 @@ func (c *Config) Validate() error {
 	default:
 		problems = append(problems, "COOKIE_SAMESITE harus lax, strict, atau none")
 	}
+	if c.CookieSameSite == "none" && !c.CookieSecure {
+		problems = append(problems, "COOKIE_SAMESITE=none memerlukan COOKIE_SECURE=true (browser menolak SameSite=None tanpa Secure)")
+	}
+	if c.AppEnv == "production" && !c.CookieSecure {
+		problems = append(problems, "COOKIE_SECURE harus true saat APP_ENV=production")
+	}
+	for _, origin := range c.CORSOrigins {
+		if !validCORSOrigin(origin) {
+			problems = append(problems, fmt.Sprintf("CORS_ORIGINS berisi origin tidak valid: %q (gunakan scheme + host eksplisit, tanpa wildcard/path)", origin))
+		}
+	}
 	if c.BcryptCost < 10 || c.BcryptCost > 15 {
 		problems = append(problems, "BCRYPT_COST harus antara 10 dan 15")
 	}
@@ -172,6 +184,31 @@ func (c *Config) Validate() error {
 // IsDevelopment menandai lingkungan lokal untuk perilaku yang lebih longgar
 // (mis. cookie tidak memaksa Secure).
 func (c *Config) IsDevelopment() bool { return c.AppEnv == "development" }
+
+// validCORSOrigin memastikan origin CORS berupa scheme + host eksplisit.
+// Wildcard ditolak karena CORS memakai credentials (cookie), sehingga
+// Access-Control-Allow-Origin tidak boleh "*" maupun pola subdomain liar.
+func validCORSOrigin(origin string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" || strings.Contains(origin, "*") {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	if u.Host == "" || u.User != nil {
+		return false
+	}
+	if u.Path != "" && u.Path != "/" {
+		return false
+	}
+	return u.RawQuery == "" && u.Fragment == ""
+}
 
 // DSN membangun connection string libpq untuk driver GORM/pgx.
 func (c *Config) DSN() string {

@@ -78,3 +78,82 @@ func TestValidateRejectsShortJWTSecret(t *testing.T) {
 		t.Fatal("JWT_SECRET < 32 karakter harus ditolak")
 	}
 }
+
+func validBaseConfig() *Config {
+	return &Config{
+		AppEnv:          "production",
+		DatabaseURL:     "postgres://x",
+		JWTAccessSecret: strings.Repeat("x", 32),
+		CookieSameSite:  "lax",
+		CookieSecure:    true,
+		BcryptCost:      12,
+	}
+}
+
+func TestValidateCookieSecurity(t *testing.T) {
+	cases := []struct {
+		name       string
+		sameSite   string
+		secure     bool
+		appEnv     string
+		wantErr    bool
+		errContain string
+	}{
+		{name: "production secure lax", sameSite: "lax", secure: true, appEnv: "production"},
+		{name: "production none secure", sameSite: "none", secure: true, appEnv: "production"},
+		{name: "development lax insecure", sameSite: "lax", secure: false, appEnv: "development"},
+		{name: "none tanpa secure", sameSite: "none", secure: false, appEnv: "development", wantErr: true, errContain: "COOKIE_SECURE"},
+		{name: "production tanpa secure", sameSite: "lax", secure: false, appEnv: "production", wantErr: true, errContain: "APP_ENV=production"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validBaseConfig()
+			cfg.AppEnv = tc.appEnv
+			cfg.CookieSameSite = tc.sameSite
+			cfg.CookieSecure = tc.secure
+			err := cfg.Validate()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("harus gagal, dapat nil")
+				}
+				if !strings.Contains(err.Error(), tc.errContain) {
+					t.Fatalf("error = %v, ingin mengandung %q", err, tc.errContain)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("tidak boleh gagal: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateCORSOrigins(t *testing.T) {
+	cases := []struct {
+		name    string
+		origins []string
+		wantErr bool
+	}{
+		{name: "kosong", origins: nil},
+		{name: "eksplisit", origins: []string{"https://app.example.com", "http://localhost:5173"}},
+		{name: "trailing slash", origins: []string{"https://app.example.com/"}},
+		{name: "wildcard", origins: []string{"*"}, wantErr: true},
+		{name: "wildcard subdomain", origins: []string{"https://*.example.com"}, wantErr: true},
+		{name: "tanpa scheme", origins: []string{"app.example.com"}, wantErr: true},
+		{name: "dengan path", origins: []string{"https://app.example.com/login"}, wantErr: true},
+		{name: "bukan http", origins: []string{"ftp://app.example.com"}, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validBaseConfig()
+			cfg.CORSOrigins = tc.origins
+			err := cfg.Validate()
+			if tc.wantErr && err == nil {
+				t.Fatal("origin tidak valid harus ditolak")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("origin valid ditolak: %v", err)
+			}
+		})
+	}
+}

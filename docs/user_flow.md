@@ -101,12 +101,20 @@ Urutan yang disarankan:
 |---|---|
 | Access cookie | `ms_at`, `HttpOnly`, path `/`, default 15 menit |
 | Refresh cookie | `ms_rt`, `HttpOnly`, path `/api/v1/auth`, default 30 hari |
+| Atribut deployment | `COOKIE_SAMESITE` (`lax`/`strict`/`none`) dan `COOKIE_SECURE`; `SameSite=None` wajib `Secure`, production wajib `Secure` |
 | Rotasi | Setiap refresh, sesi lama dicabut dan sesi baru dibuat |
 | Logout | Mencabut sesi refresh + menghapus cookie |
 | Demo | Sesi demo memakai cookie yang sama; akun kedaluwarsa 24 jam |
-| CSRF | `SameSite=Lax`; asumsi frontend dan API masih satu situs |
+| CSRF | `SameSite=Lax` (same-site/reverse proxy) atau `SameSite=None; Secure` (cross-site) + `OriginCheck` pada `POST/PUT/PATCH/DELETE` |
 
 Token **tidak pernah** dikirim di body response.
+
+**Dua mode frontend ↔ API:**
+
+- **Same-origin via reverse proxy (disarankan):** frontend dan API satu origin (mis. `/api` diteruskan proxy). Gunakan `COOKIE_SAMESITE=lax`, `CORS_ORIGINS` berisi origin frontend.
+- **Cross-site:** frontend dan API beda situs. Gunakan `COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`, `COOKIE_DOMAIN=` kosong, `CORS_ORIGINS` eksplisit (tanpa wildcard), dan frontend memanggil API dengan `credentials: "include"`. Browser seperti Safari/ITP dapat memblokir third-party cookie.
+
+Request yang mengubah data (`POST`, `PUT`, `PATCH`, `DELETE`) dengan `Origin`/`Referer` di luar `CORS_ORIGINS` dan host API ditolak `403 FORBIDDEN` ("Origin tidak diizinkan"). Request tanpa `Origin`/`Referer` (curl/Postman) tetap lolos; `GET` tidak diblokir oleh `OriginCheck`.
 
 ### 3.3 Error yang harus ditangani frontend
 
@@ -1441,7 +1449,7 @@ dengan `details.signal`.
 - Jam produktif/rawan adalah pola relatif milik user (butuh ≥ 7 hari), bukan norma populasi atau diagnosis.
 - Belum ada verifikasi email, reset password, atau ekspor data JSON pada iterasi ini.
 - Rate limiter masih in-memory; deploy multi-instance perlu Redis.
-- CSRF mengandalkan `SameSite=Lax` dan asumsi frontend/API satu situs.
+- CSRF bergantung pada `SameSite` (default `Lax`) + validasi `Origin`/`Referer` (`OriginCheck`). Untuk cross-site wajib `SameSite=None; Secure` dan `CORS_ORIGINS` eksplisit; cookie pihak ketiga dapat diblokir Safari/ITP sehingga reverse proxy same-origin lebih andal.
 
 ---
 

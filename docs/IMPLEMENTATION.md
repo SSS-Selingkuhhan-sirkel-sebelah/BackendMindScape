@@ -100,14 +100,14 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 
 | File | Perubahan |
 |---|---|
-| `configs/config.go` | **Ditulis ulang.** Memuat `APP_ENV`, normalisasi `PORT` (`8080` → `:8080`), daftar `CORS_ORIGINS`, `DATABASE_URL` opsional, konfigurasi JWT/cookie/rate-limit/demo/LLM, `DemoRateLimitPerMin`, `DemoCleanupInterval`, `CoachRateLimitPerMin`, validasi env wajib, `DSN()`, `IsDevelopment()`. |
+| `configs/config.go` | **Ditulis ulang.** Memuat `APP_ENV`, normalisasi `PORT` (`8080` → `:8080`), daftar `CORS_ORIGINS`, `DATABASE_URL` opsional, konfigurasi JWT/cookie/rate-limit/demo/LLM, `DemoRateLimitPerMin`, `DemoCleanupInterval`, `CoachRateLimitPerMin`, validasi env wajib, validasi cookie/CORS production (`SameSite=None` wajib `Secure`, production wajib `Secure`, origin tanpa wildcard), `DSN()`, `IsDevelopment()`. |
 | `configs/config_test.go` | Unit test normalisasi port, helper env, validasi wajib, `JWT_SECRET` minimum 32 karakter. |
 | `databases/database.go` | **Ditulis ulang.** `ConnectDB(ctx, cfg) (*gorm.DB, error)` (tanpa `log.Fatal`), pool config, `PingContext`, `Close`, `WithTx`. Logger GORM memakai UTC dan tidak mencetak parameter sensitif di production (`ParameterizedQueries`). |
 | `databases/migrate.go` | Runner migrasi pgx (simple protocol) + tabel `schema_migrations` + baseline otomatis untuk DB yang sudah dibuat manual dengan `schema.sql`. |
 | `migrations/migrations.go` | Embed `*.sql` ke binary. |
 | `migrations/0001_init.sql` | Skema dasar, diekstrak dari `schema.sql`. |
 | `migrations/0002_seed_reference.sql` | Seed katalog (`condition_labels`, `activity_tags`, `quests`, `quest_conditions`) dengan `ON CONFLICT DO NOTHING` sehingga idempoten. |
-| `main.go` | **Ditulis ulang.** Validasi env → koneksi DB → migrasi → CORS terbatas → middleware → route → graceful shutdown (`SIGINT`/`SIGTERM`). |
+| `main.go` | **Ditulis ulang.** Validasi env → koneksi DB → migrasi → `middlewares.CORS` (credentials + origin eksplisit) → `OriginCheck` → middleware → route → graceful shutdown (`SIGINT`/`SIGTERM`). |
 | `.gitignore` | **Baru.** Mengabaikan `.env`, binary, coverage, log, editor files. |
 | `.env.example` | **Baru.** Template seluruh variabel tanpa nilai rahasia. |
 
@@ -190,6 +190,8 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `middlewares/requestid.go` | `X-Request-ID` per request. |
 | `middlewares/logger.go` | Log method, path, status, latency, IP, request ID, user ID. **Tidak** mencatat body/query/cookie/header sensitif. |
 | `middlewares/secure.go` | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (kamera & mikrofon diblokir), HSTS hanya non-development. |
+| `middlewares/cors.go` | `CORS(cfg)` membungkus CORS Fiber dengan `AllowCredentials=true` dan origin eksplisit dari `CORS_ORIGINS`; daftar kosong tidak panic dan tidak mengizinkan origin lintas situs. |
+| `middlewares/origin_check.go` | `OriginCheck(cfg)` memeriksa header `Origin` (fallback `Referer`) untuk method tidak aman (`POST/PUT/PATCH/DELETE`). Origin harus cocok dengan `CORS_ORIGINS` atau host request sendiri; bila tidak cocok → `403 FORBIDDEN`. Request tanpa `Origin`/`Referer` (curl/Postman/test) tetap lolos. |
 | `middlewares/auth.go` | Verifikasi access token dari cookie `ms_at` (fallback `Authorization: Bearer`), cek sesi belum dicabut/kedaluwarsa, cek user, cek demo belum kedaluwarsa, isi Locals. |
 | `middlewares/consent.go` | `RequireConsent(signal)` → `403 CONSENT_REQUIRED` dengan `details.signal`. Siap dipakai endpoint ingestion Phase 4. |
 | `middlewares/context.go` | Helper `CurrentUser`, `CurrentUserID`, `CurrentSessionID`. |
@@ -199,7 +201,7 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | File | Isi |
 |---|---|
 | `handlers/errors.go` | Error handler global (404/405/413/envelope), parser JSON 400, logging internal tanpa membocorkan cause. |
-| `handlers/cookies.go` | Set/clear cookie `ms_at` dan `ms_rt` (`HttpOnly`, `SameSite`, `Secure` sesuai env, `Path` refresh dibatasi `/api/v1/auth`). |
+| `handlers/cookies.go` | Set/clear cookie `ms_at` dan `ms_rt` (`HttpOnly`, `SameSite` sesuai `COOKIE_SAMESITE`, `Secure` sesuai `COOKIE_SECURE`, `Path` refresh dibatasi `/api/v1/auth`). |
 | `handlers/auth_handler.go` | Register, login, refresh, logout. Token **hanya** di cookie, bukan body. |
 | `handlers/me_handler.go` | `GET /me`. |
 | `handlers/consent_handler.go` | `GET/PUT /consents` + daftar `available_signals`. |
@@ -229,9 +231,10 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `dto/auth_test.go` | validasi register/consent, sinyal tak dikenal, mapping user tanpa password. |
 | `dto/insight_test.go` | validasi `date` (termasuk tanggal mustahil), mapping hasil recompute, `std_dev` turunan, `top_factors`/`conditions`, mapping dashboard/tren/explainer, dan penjaminan tidak ada `user_id` di JSON. |
 | `services/token_test.go` | issue/parse JWT, expired, secret salah, token rusak, hash refresh deterministik, sesi revoked/expired. |
-| `configs/config_test.go` | normalisasi port, helper env, validasi konfigurasi, `DATABASE_URL`. |
+| `configs/config_test.go` | normalisasi port, helper env, validasi konfigurasi, `DATABASE_URL`, kombinasi cookie production (`SameSite=None` + `Secure`, production wajib `Secure`), dan validasi `CORS_ORIGINS` (wildcard/path ditolak). |
 | `handlers/errors_test.go` | envelope 400/404/500, cause internal tidak bocor. |
-| `middlewares/middlewares_test.go` | recover panic → 500, security headers, request ID. |
+| `handlers/cookies_test.go` | `Set-Cookie` memuat `HttpOnly`, `Secure`, dan `SameSite=None` saat dikonfigurasi cross-site, termasuk path refresh. |
+| `middlewares/middlewares_test.go` | recover panic → 500, security headers, request ID, preflight CORS dengan credentials, penolakan origin asing, daftar origin kosong tanpa panic, dan `OriginCheck` (allowed/disallowed, fallback `Referer`, same-host, tanpa `Origin`, `GET`, `Origin: null`). |
 | `tests/auth_integration_test.go` | **Integration** dengan PostgreSQL nyata: register, duplicate 409, `/me`, consent awal & revoke, rotasi refresh, reuse token lama 401, logout mencabut sesi, login ulang, isolasi consent antar user, kredensial salah, 401 tanpa cookie, 404, 405, `/healthz`. |
 | `seeder/demo_test.go` | Unit test generator demo: jumlah 30 hari, rentang nilai lolos CHECK, episode stres/burnout ada, top_factors valid, maksimal 3 quest/hari, determinisme seed. |
 | `tests/demo_integration_test.go` | **Integration** demo: `POST /demo/start` 201 + cookie, statistik lengkap, isolasi data, verifikasi tabel DB, sesi demo bisa akses `/me`, cleanup menghapus demo kedaluwarsa tanpa menyentuh demo aktif/user asli. |
@@ -305,7 +308,7 @@ Base URL: `/api/v1`
 Catatan:
 - Access token: **15 menit** (default, `JWT_ACCESS_TTL`).
 - Refresh token: **30 hari** (default, `JWT_REFRESH_TTL`), dirotasi setiap refresh.
-- Cookie: `ms_at` (path `/`) dan `ms_rt` (path `/api/v1/auth`), `HttpOnly`, `SameSite=Lax` (default), `Secure` otomatis aktif bila `APP_ENV != development` atau `COOKIE_SECURE=true`.
+- Cookie: `ms_at` (path `/`) dan `ms_rt` (path `/api/v1/auth`), `HttpOnly`, `SameSite=Lax` (default), `Secure` otomatis aktif bila `APP_ENV != development` atau `COOKIE_SECURE=true`. Untuk deployment cross-site gunakan `COOKIE_SAMESITE=none` + `COOKIE_SECURE=true`; validasi config menolak start bila `SameSite=None` tanpa `Secure` atau `APP_ENV=production` tanpa `Secure`.
 - Rate limit: global 120/menit/IP; endpoint auth 10/menit/IP; endpoint demo 5/menit/IP (dapat diatur lewat env).
 - `POST /demo/start` bersifat publik tetapi dibatasi rate limit karena membuat user + data sintetis. Response menyetel cookie sesi demo yang sama seperti login biasa.
 - Endpoint check-in memerlukan consent `checkin_data`. Tanpa consent, response `403 CONSENT_REQUIRED` dengan `details.signal`.
@@ -413,6 +416,13 @@ Set-Cookie: ms_rt=...; Path=/api/v1/auth; HttpOnly; SameSite=Lax
 ```
 
 Token **tidak ada** di body; hanya di cookie `httpOnly`.
+
+Di production cross-site (`COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`) header cookie menjadi:
+
+```http
+Set-Cookie: ms_at=...; Path=/; Expires=...; HttpOnly; Secure; SameSite=None
+Set-Cookie: ms_rt=...; Path=/api/v1/auth; Expires=...; HttpOnly; Secure; SameSite=None
+```
 
 ### 5.2 Login
 
@@ -1801,7 +1811,7 @@ Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`featur
 3. Rotasi refresh token + pencabutan sesi saat logout.
 4. Setiap request terautentikasi memverifikasi sesi ke database (bukan hanya tanda tangan JWT).
 5. Tidak ada token di body response (anti-XSS).
-6. CORS dibatasi daftar origin dari env, bukan wildcard.
+6. CORS dibatasi daftar origin eksplisit dari env (`CORS_ORIGINS`), memakai `AllowCredentials=true` untuk cookie. Wildcard ditolak saat validasi config; `OriginCheck` menolak request tidak aman dari origin asing dengan `403 FORBIDDEN` sebagai pertahanan CSRF tambahan.
 7. Rate limit global + rate limit auth yang lebih ketat.
 8. Security headers + kamera/mikrofon diblokir lewat `Permissions-Policy`.
 9. Log akses tidak mencatat body/query/cookie; GORM di production memakai query terparameterisasi di log.
@@ -1836,6 +1846,7 @@ Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`featur
 38. **Safety mendahului quest.** Saat `pause_quests=true`, tidak ada quest baru yang dibuat dan seluruh respons ditolak `409 SAFETY_ACTIVE`. Ini mencegah gamifikasi saat layar bantuan aktif.
 39. **Feedback tidak menghukum.** Maksimal 3 quest/hari, tanpa streak/papan peringkat, dan `skipped` hanya berarti reward 0 (bukan penalti). `done` bersifat terminal: request `selesai` ulang ditolak `409 QUEST_COMPLETED` dan tidak menggeser bandit; state tetap `done` di `GET /quests/today`.
 40. **Laporan mingguan deterministik.** Dihitung saat dibaca tanpa LLM, hanya memuat agregat, dan memakai masking consent `checkin_data` untuk tidur/mood/check-in. Dua pertanyaan refleksi dibangun dari pola minggu itu, bukan model generatif.
+41. **Cookie & CORS lintas origin tervalidasi.** `COOKIE_SAMESITE=none` menolak start tanpa `COOKIE_SECURE=true`; `APP_ENV=production` menolak `COOKIE_SECURE=false`; `CORS_ORIGINS` menolak wildcard. `OriginCheck` melindungi method tidak aman (`POST/PUT/PATCH/DELETE`) dengan mencocokkan `Origin`/`Referer` ke `CORS_ORIGINS` atau host request sendiri, selama cookie `SameSite=None` dipakai lintas situs.
 
 ### Tindakan yang sudah dilakukan pada `.env`
 
@@ -1887,6 +1898,30 @@ TEST_DATABASE_URL='postgres://user:pass@localhost:5432/mindscape_test?sslmode=di
 ```
 
 Integration test dilewati otomatis bila `TEST_DATABASE_URL` tidak diset, sehingga `go test ./...` tetap cepat.
+
+### 9.4 Deployment production: cookie & CORS
+
+Pilih salah satu mode:
+
+1. **Same-origin via reverse proxy (disarankan).** Frontend dan API disajikan dari origin yang sama (mis. `https://app.example.com` meneruskan `/api/*` ke backend). Set:
+   ```env
+   APP_ENV=production
+   COOKIE_SECURE=true
+   COOKIE_SAMESITE=lax
+   COOKIE_DOMAIN=
+   CORS_ORIGINS=https://app.example.com
+   ```
+   Cookie tetap dikirim karena satu situs; `OriginCheck` tetap memeriksa request yang mengubah data.
+
+2. **Cross-site (frontend dan API beda registrable domain).** Set:
+   ```env
+   APP_ENV=production
+   COOKIE_SECURE=true
+   COOKIE_SAMESITE=none
+   COOKIE_DOMAIN=
+   CORS_ORIGINS=https://frontend.example.com
+   ```
+   Backend mengirim `Access-Control-Allow-Credentials: true` hanya untuk origin eksplisit di `CORS_ORIGINS`. Jangan pakai wildcard. Frontend harus memanggil API dengan `credentials: "include"`. Safari/ITP dan pengaturan privasi browser tertentu dapat memblokir third-party cookie; karena itu mode 1 lebih andal untuk produksi.
 
 ---
 
@@ -2087,7 +2122,7 @@ menggantung).
 
 1. **Database lokal bernama `citext`** (warisan setup awal). Untuk deploy, gunakan nama yang jelas seperti `mindscape` dan jalankan migrasi.
 2. **`schema_migrations` sekarang ada di database lokal** dan menandai `0001`/`0002` sebagai applied (baseline). Ini disengaja karena 25 tabel sudah dibuat sebelumnya.
-3. **CSRF**: cookie memakai `SameSite=Lax`. Asumsi deploy adalah same-site (`app.domain.com` + `api.domain.com`). Bila frontend dan API berada di registrable domain berbeda, perlu double-submit CSRF token sebelum rilis.
+3. **CSRF & cross-site cookie**: default `SameSite=Lax` cocok untuk same-site/reverse proxy same-origin. Untuk frontend dan API beda situs, set `COOKIE_SAMESITE=none` + `COOKIE_SECURE=true` + `CORS_ORIGINS` eksplisit; `OriginCheck` menolak `POST/PUT/PATCH/DELETE` dari `Origin`/`Referer` asing dengan `403 FORBIDDEN`. Request tanpa `Origin`/`Referer` (curl/Postman/test) tetap lolos. Safari/ITP dapat memblokir third-party cookie, sehingga reverse proxy same-origin tetap direkomendasikan.
 4. **Rate limiter masih in-memory per instance.** Bila deploy multi-instance, ganti storage ke Redis agar konsisten.
 5. **Endpoint data yang tersedia saat ini:** check-in (`POST/GET /v1/checkins`, `GET /v1/activity-tags`), ingestion (`POST /v1/windows`), analisis (`POST /v1/insights/recompute`), dashboard (`GET /v1/insights/today`), Focus DNA (`GET /v1/focus-dna`), AI Coach (`GET /v1/coach/insight`, `POST /v1/coach/chat`), safety net (`GET /v1/safety/status`, `POST /v1/safety/help`, acknowledge), pusat privasi (`DELETE /v1/me/data`), forecast (`GET /v1/forecast`), quest (`GET /v1/quests/today`, `POST /v1/quests/:id/respond`, `POST /v1/feedback`), dan laporan mingguan (`GET /v1/reflection/weekly`).
 6. **Data timezone**: `hour_of_day` dan “hari ini” dihitung dari timezone akun/user (`users.timezone`). Response waktu dinormalisasi ke UTC (RFC3339), sedangkan `checkin_date` dikirim sebagai `YYYY-MM-DD`.

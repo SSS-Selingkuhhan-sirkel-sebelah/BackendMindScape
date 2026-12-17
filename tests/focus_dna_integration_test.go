@@ -133,7 +133,9 @@ func TestFocusDNAFlow(t *testing.T) {
 		t.Fatalf("rule jadwal tidak informatif: %q", body.Schedule.Rule)
 	}
 	heavy := body.Schedule.Blocks[0]
-	if heavy.Start != "09:00" || heavy.Difficulty != "berat" || heavy.TaskType != "deep_work" || heavy.ClusterLabel != "jam_emas" {
+	// Setelah jam 09:00, blok berat memakai sisa jam emas berikutnya (11:00);
+	// setelah semua jam emas lewat, jadwal disusun untuk besok (09:00).
+	if (heavy.Start != "09:00" && heavy.Start != "11:00") || heavy.Difficulty != "berat" || heavy.TaskType != "deep_work" || heavy.ClusterLabel != "jam_emas" {
 		t.Fatalf("blok berat pagi salah: %+v", heavy)
 	}
 	if body.Schedule.ForDate != body.ForDate {

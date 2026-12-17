@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/ehanz12/BackendMindScape/routes"
 	"github.com/ehanz12/BackendMindScape/scheduler"
 	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/cors"
 )
 
 func main() {
@@ -75,14 +73,8 @@ func run() error {
 	app.Use(middlewares.RequestID())
 	app.Use(middlewares.Logger())
 	app.Use(middlewares.Secure(cfg))
-	app.Use(cors.New(cors.Config{
-		AllowOrigins:     strings.Join(cfg.CORSOrigins, ","),
-		AllowMethods:     "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, X-Request-ID",
-		ExposeHeaders:    "X-Request-ID",
-		AllowCredentials: true,
-		MaxAge:           600,
-	}))
+	app.Use(middlewares.CORS(cfg))
+	app.Use(middlewares.OriginCheck(cfg))
 
 	routes.SetupRoutes(app, cfg, db)
 

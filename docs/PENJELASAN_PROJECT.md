@@ -436,7 +436,8 @@ Analogi: membuka restoran.
 - `PORT`, `DB_*`, `JWT_SECRET`
 - `JWT_ACCESS_TTL` (default 15 menit)
 - `JWT_REFRESH_TTL` (default 30 hari)
-- `COOKIE_SECURE`, `COOKIE_SAMESITE`
+- `CORS_ORIGINS` (origin eksplisit, tanpa wildcard, untuk CORS credentials + `OriginCheck`)
+- `COOKIE_DOMAIN`, `COOKIE_SECURE`, `COOKIE_SAMESITE` (`none` wajib `Secure`; production wajib `Secure`)
 - rate limit: global, auth, demo, coach
 - `DEMO_TTL` (default 24 jam)
 - `LLM_PROVIDER`, `GEMINI_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT`
@@ -582,6 +583,8 @@ Handler sengaja tipis agar mudah diuji dan tidak bercampur dengan algoritma.
 - `requestid.go` → ID unik per request.
 - `recover.go` → mencegah panic mematikan server.
 - `secure.go` → header keamanan.
+- `cors.go` → CORS dengan credentials (`AllowCredentials: true`) dan daftar origin eksplisit.
+- `origin_check.go` → validasi `Origin`/`Referer` untuk `POST/PUT/PATCH/DELETE`; origin asing ditolak `403 FORBIDDEN` (pertahanan CSRF saat `SameSite=None`).
 
 ### 4.10 `routes/` — tempat semua disambung
 
@@ -2650,6 +2653,25 @@ DEMO_TTL=24h
 ```
 
 Jangan pernah commit `.env`. File itu berisi rahasia.
+
+Untuk production, pilih mode cookie/CORS:
+
+```env
+# Mode 1 (disarankan): same-origin lewat reverse proxy
+APP_ENV=production
+COOKIE_SECURE=true
+COOKIE_SAMESITE=lax
+COOKIE_DOMAIN=
+CORS_ORIGINS=https://app.example.com
+
+# Mode 2: frontend & API beda situs
+# COOKIE_SAMESITE=none
+# COOKIE_SECURE=true
+# COOKIE_DOMAIN=
+# CORS_ORIGINS=https://frontend.example.com
+```
+
+`SameSite=None` tanpa `Secure`, `APP_ENV=production` dengan `COOKIE_SECURE=false`, dan `CORS_ORIGINS` berisi wildcard akan ditolak saat startup. Di mode cross-site, browser seperti Safari/ITP dapat memblokir third-party cookie; mode 1 lebih andal.
 
 ### 11.3 Menjalankan
 
