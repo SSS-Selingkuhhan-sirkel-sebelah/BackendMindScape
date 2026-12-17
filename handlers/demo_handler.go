@@ -72,9 +72,8 @@ func (h *DemoHandler) Start(c *fiber.Ctx) error {
 	}
 
 	return utils.Created(c, dto.DemoStartResponse{
-		User:             dto.FromUser(result.User),
-		AccessExpiresAt:  result.Pair.AccessExpiresAt,
-		RefreshExpiresAt: result.Pair.RefreshExpiresAt,
-		Demo:             demoInfo,
+		User:            dto.FromUser(result.User),
+		AccessExpiresAt: result.Pair.AccessExpiresAt,
+		Demo:            demoInfo,
 	})
 }

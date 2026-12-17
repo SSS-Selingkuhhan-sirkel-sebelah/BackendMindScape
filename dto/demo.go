@@ -58,8 +58,7 @@ type DemoInfoResponse struct {
 // DemoStartResponse dikembalikan setelah sesi demo dibuat.
 // Token tetap hanya ada di cookie httpOnly.
 type DemoStartResponse struct {
-	User             UserResponse     `json:"user"`
-	AccessExpiresAt  time.Time        `json:"access_expires_at"`
-	RefreshExpiresAt time.Time        `json:"refresh_expires_at"`
-	Demo             DemoInfoResponse `json:"demo"`
+	User            UserResponse     `json:"user"`
+	AccessExpiresAt time.Time        `json:"access_expires_at"`
+	Demo            DemoInfoResponse `json:"demo"`
 }

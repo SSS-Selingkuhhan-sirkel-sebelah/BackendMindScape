@@ -11,17 +11,15 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-func TestSetAuthCookiesSameSiteNoneSecure(t *testing.T) {
+func TestSetAuthCookieSameSiteNoneSecure(t *testing.T) {
 	cfg := &config.Config{
 		AppEnv:         "production",
 		CookieSecure:   true,
 		CookieSameSite: "none",
 	}
 	pair := &services.TokenPair{
-		AccessToken:      "access-token",
-		RefreshToken:     "refresh-token",
-		AccessExpiresAt:  time.Now().Add(15 * time.Minute),
-		RefreshExpiresAt: time.Now().Add(24 * time.Hour),
+		AccessToken:     "access-token",
+		AccessExpiresAt: time.Now().Add(30 * 24 * time.Hour),
 	}
 
 	app := fiber.New()
@@ -40,22 +38,23 @@ func TestSetAuthCookiesSameSiteNoneSecure(t *testing.T) {
 	for _, ck := range resp.Cookies() {
 		cookies[ck.Name] = ck
 	}
-	for _, name := range []string{config.AccessCookieName, config.RefreshCookieName} {
-		ck, ok := cookies[name]
-		if !ok {
-			t.Fatalf("cookie %s tidak ditemukan", name)
-		}
-		if !ck.Secure {
-			t.Errorf("%s: Secure harus true", name)
-		}
-		if !ck.HttpOnly {
-			t.Errorf("%s: HttpOnly harus true", name)
-		}
-		if ck.SameSite != http.SameSiteNoneMode {
-			t.Errorf("%s: SameSite = %v, want None", name, ck.SameSite)
-		}
+	if len(cookies) != 1 {
+		t.Fatalf("harus hanya satu cookie sesi, dapat %d", len(cookies))
 	}
-	if cookies[config.RefreshCookieName].Path != "/api/v1/auth" {
-		t.Errorf("path ms_rt = %q", cookies[config.RefreshCookieName].Path)
+	ck, ok := cookies[config.AccessCookieName]
+	if !ok {
+		t.Fatalf("cookie %s tidak ditemukan", config.AccessCookieName)
+	}
+	if !ck.Secure {
+		t.Error("Secure harus true")
+	}
+	if !ck.HttpOnly {
+		t.Error("HttpOnly harus true")
+	}
+	if ck.SameSite != http.SameSiteNoneMode {
+		t.Errorf("SameSite = %v, want None", ck.SameSite)
+	}
+	if ck.Path != "/" {
+		t.Errorf("Path = %q, want /", ck.Path)
 	}
 }

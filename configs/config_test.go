@@ -56,6 +56,7 @@ func TestValidateRequiresSecretsAndDB(t *testing.T) {
 	cfg = &Config{
 		DatabaseURL:     "postgres://user:pass@localhost:5432/db?sslmode=disable",
 		JWTAccessSecret: strings.Repeat("x", 32),
+		JWTSessionTTL:   30 * 24 * time.Hour,
 		CookieSameSite:  "lax",
 		BcryptCost:      12,
 	}
@@ -71,6 +72,7 @@ func TestValidateRejectsShortJWTSecret(t *testing.T) {
 	cfg := &Config{
 		DatabaseURL:     "postgres://x",
 		JWTAccessSecret: "pendek",
+		JWTSessionTTL:   30 * 24 * time.Hour,
 		CookieSameSite:  "lax",
 		BcryptCost:      12,
 	}
@@ -84,6 +86,7 @@ func validBaseConfig() *Config {
 		AppEnv:          "production",
 		DatabaseURL:     "postgres://x",
 		JWTAccessSecret: strings.Repeat("x", 32),
+		JWTSessionTTL:   30 * 24 * time.Hour,
 		CookieSameSite:  "lax",
 		CookieSecure:    true,
 		BcryptCost:      12,
@@ -155,5 +158,13 @@ func TestValidateCORSOrigins(t *testing.T) {
 				t.Fatalf("origin valid ditolak: %v", err)
 			}
 		})
+	}
+}
+
+func TestValidateSessionTTL(t *testing.T) {
+	cfg := validBaseConfig()
+	cfg.JWTSessionTTL = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("JWT_SESSION_TTL <= 0 harus ditolak")
 	}
 }

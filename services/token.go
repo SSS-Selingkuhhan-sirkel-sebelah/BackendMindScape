@@ -1,10 +1,6 @@
 package services
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"time"
 
@@ -14,7 +10,7 @@ import (
 
 const tokenIssuer = "mindscape-api"
 
-// AccessClaims adalah klaim JWT access token.
+// AccessClaims adalah klaim JWT sesi.
 // Token hanya membawa id user & id sesi, bukan data pribadi.
 type AccessClaims struct {
 	UserID    uuid.UUID `json:"uid"`
@@ -23,13 +19,13 @@ type AccessClaims struct {
 }
 
 var (
-	// ErrTokenExpired menandai access token yang sudah lewat masa berlaku.
+	// ErrTokenExpired menandai JWT yang sudah lewat masa berlaku.
 	ErrTokenExpired = errors.New("token kedaluwarsa")
 	// ErrTokenInvalid menandai token rusak/tidak valid.
 	ErrTokenInvalid = errors.New("token tidak valid")
 )
 
-// IssueAccessToken membuat access token HS256 berumur pendek.
+// IssueAccessToken membuat JWT HS256 dengan masa berlaku ttl.
 func IssueAccessToken(secret string, ttl time.Duration, userID, sessionID uuid.UUID) (string, time.Time, error) {
 	now := time.Now().UTC()
 	expiresAt := now.Add(ttl)
@@ -76,21 +72,4 @@ func ParseAccessToken(secret, raw string) (*AccessClaims, error) {
 		return nil, ErrTokenInvalid
 	}
 	return claims, nil
-}
-
-// generateRefreshToken membuat token acak 256-bit.
-// Yang disimpan di database hanya hash SHA-256-nya.
-func generateRefreshToken() (raw string, hash string, err error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", err
-	}
-	raw = base64.RawURLEncoding.EncodeToString(buf)
-	return raw, HashRefreshToken(raw), nil
-}
-
-// HashRefreshToken menghasilkan hash SHA-256 hex dari refresh token.
-func HashRefreshToken(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
 }

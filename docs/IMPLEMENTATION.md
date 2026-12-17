@@ -12,7 +12,7 @@
 | Fase | Cakupan | Status |
 |---|---|---|
 | **Phase 0** | Fondasi: config, database, error envelope, validasi, middleware, health check, graceful shutdown, migrasi | ✅ Selesai & teruji |
-| **Phase 1 (F1)** | Register, login, refresh rotation, logout, session invalidation, `GET /me`, consent granular `GET/PUT /consents`, auth & consent middleware | ✅ Selesai & teruji |
+| **Phase 1 (F1)** | Register, login, JWT sesi tunggal (TTL dari env), logout, session invalidation, `GET /me`, consent granular `GET/PUT /consents`, auth & consent middleware | ✅ Selesai & teruji |
 | **Phase 2 (F2)** | Demo mode 1 klik: user demo terisolasi + TTL, seeder sintetis 30 hari, baseline & ringkasan ML precomputed, episode stres/burnout, cleanup scheduler | ✅ Selesai & teruji |
 | **Phase 3 (F3)** | Daily check-in: upsert per tanggal lokal user, riwayat rentang tanggal, katalog tag aktivitas, consent guard `checkin_data` | ✅ Selesai & teruji |
 | **Phase 4 (F4)** | Focus Room ingestion: `POST /v1/windows`, parser JSON ketat, owner dari sesi, consent typing/tab/idle (+scroll bila ada), idempoten `(user_id, window_start)` | ✅ Selesai & teruji |
@@ -44,7 +44,7 @@ integration test  OK (PostgreSQL nyata)
 | Framework | **Fiber v2** | Kode awal sudah memakai Fiber dan berjalan; tidak menulis ulang fondasi. |
 | Database layer | **GORM + driver PostgreSQL (pgx di bawahnya)** | Model & koneksi sudah ada; pgx tetap dipakai untuk migrasi. |
 | Struktur paket | Root `configs/ databases/ models/ routes/` dipertahankan, folder kosong diisi | Import lama tidak berubah, sesuai aturan “jangan buat ulang”. |
-| Auth | **JWT access token pendek + refresh token opaque yang dirotasi**, keduanya di cookie `httpOnly` | Aman terhadap XSS; refresh token dapat dicabut karena hanya hash-nya disimpan di `auth_sessions`. |
+| Auth | **Satu JWT sesi** di cookie `httpOnly` dengan masa berlaku dari `JWT_SESSION_TTL` (default 30 hari) | Aman terhadap XSS; sesi dapat dicabut lewat baris `auth_sessions` saat logout/hapus akun. |
 | Validasi | Validator manual di `utils` | `validator/v10` tidak tersedia di module cache lingkungan ini. |
 | Migrasi | SQL bernomor + runner kecil + tabel `schema_migrations`, file di-embed | Tanpa dependency baru; deploy tidak butuh file eksternal. |
 | Error | Satu envelope JSON `{data, error, meta}` + kode error stabil | Kontrak frontend SvelteKit konsisten. |
@@ -71,7 +71,7 @@ integration test  OK (PostgreSQL nyata)
 | Dedupe & acknowledge | Event `mood_streak` maksimal **satu per hari referensi**; event aktif sampai user menekan acknowledge | GET status yang dipanggil berulang tidak boleh membanjiri `safety_events` atau membuat safety tidak pernah selesai. |
 | Privasi safety | `matched_rule` hanya berisi **nama aturan**, bukan teks pengguna. Tidak ada catatan/URL/keystroke di `safety_events`. Endpoint safety tidak memerlukan consent | Tombol bantuan harus selalu tersedia, bahkan setelah semua consent data dicabut. Audit tetap berguna tanpa menyimpan isi sensitif. |
 | Hapus semua data | **Satu `DELETE FROM users` dalam transaksi**, mengandalkan `ON DELETE CASCADE` untuk seluruh tabel turunan; konfirmasi eksplisit `HAPUS`; cookie sesi dibersihkan | Hak penghapusan harus permanen dan atomik. Cascade database menjamin tidak ada data yatim, termasuk tabel addon yang belum dipakai UI. |
-| Identitas setelah hapus | Akun, email, sesi, dan seluruh data turunan dihapus; access/refresh token lama langsung tidak valid | “Hapus semua data” tidak boleh menyisakan akun yang bisa login kembali atau sesi yang masih hidup. |
+| Identitas setelah hapus | Akun, email, sesi, dan seluruh data turunan dihapus; JWT lama langsung tidak valid | “Hapus semua data” tidak boleh menyisakan akun yang bisa login kembali atau sesi yang masih hidup. |
 | Forecast burnout | **Holt-Winters aditif musim 7 hari** bila ≥ 14 hari data, **regresi linear** untuk 7–13 hari; horizon selalu 7 hari ke depan dari tanggal generate | PRD meminta forecast 7 hari + rentang. Musiman mingguan menangkap ritme kerja/akhir pekan; data pendek tetap dapat diproyeksikan tanpa mengarang musim. |
 | Beban burnout | Normalisasi 0–1 dari **stres (0.72), defisit tidur (0.18), defisit fokus (0.10)**; komponen opsional di-mask saat consent `checkin_data` dicabut dan bobot dinormalisasi ulang | Satu deret skalar yang dapat diproyeksikan, tetapi komposisinya tetap dapat dijelaskan lewat `drivers`. |
 | Rentang forecast | Simpangan baku residual → margin `1.28·σ·√h` (clamp 0–1) | Memberi rentang kepercayaan sederhana yang melebar sesuai horizon, tanpa mengklaim probabilitas klinis. |
@@ -135,9 +135,9 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `repositories/checkin_repository.go` | `FindTagsByCodes`, `ListTags`, `Upsert` (transaksi: insert/update + ganti `checkin_tags`), `ListByRange`, `FindByDate`, `WithTx`. |
 | `repositories/window_repository.go` | `Create` idempoten (`ON CONFLICT DO NOTHING`, first-write-wins), `SessionBelongsToUser`, `WithTx`. |
 | `repositories/analysis_repository.go` | `ListWindows`, `ListCheckins` untuk rentang tanggal, `GetSummary`, `ListSummaries`, `ListConditions`, `ListConditionLabels` (katalog label laporan mingguan), `LatestDataAt`, `LatestConsentUpdate` untuk endpoint dashboard, dan `Save` transaksional: upsert `daily_summary` + ganti `daily_conditions` + upsert `feature_baselines`. `LatestDataAt`/`LatestConsentUpdate` NULL-safe memakai `sql.NullTime` agar user tanpa data tidak menghasilkan error scan. |
-| `services/token.go` | JWT HS256 issuer `mindscape-api`, klaim `uid` + `sid`, validasi algoritma/issuer/expiry; generator refresh token 256-bit + hash SHA-256; `HashRefreshToken`. |
-| `services/session.go` | `BuildSession` dipakai bersama oleh auth & demo (sesi database + access/refresh token). |
-| `services/auth_service.go` | Register (user + consent + sesi dalam satu transaksi), login generik, refresh rotation, logout revoke, deteksi duplicate email PostgreSQL (`23505`). |
+| `services/token.go` | JWT HS256 issuer `mindscape-api`, klaim `uid` + `sid`, validasi algoritma/issuer/expiry. |
+| `services/session.go` | `BuildSession` dipakai bersama oleh auth & demo: sesi database + satu JWT; masa berlaku dari `JWT_SESSION_TTL` (demo memakai `DEMO_TTL`). |
+| `services/auth_service.go` | Register (user + consent + sesi dalam satu transaksi), login generik, logout revoke berdasarkan `sid`, deteksi duplicate email PostgreSQL (`23505`). |
 | `services/consent_service.go` | List, update consent (validasi sinyal + transaksi), policy version default `v1`. |
 | `services/demo_service.go` | Membuat user demo + sesi + seluruh data sintetis dalam **satu transaksi**. Gagal seeding = tidak ada user demo tertinggal. |
 | `services/checkin_service.go` | Resolusi tanggal lokal user, validasi tanggal masa depan, upsert + tag, riwayat rentang (default 30 hari, maksimal 366 hari), katalog tag. Phase 9 memindai catatan dengan `DetectCrisisKeywords` dan mengembalikan status safety opsional setelah check-in tersimpan. |
@@ -192,7 +192,7 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `middlewares/secure.go` | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` (kamera & mikrofon diblokir), HSTS hanya non-development. |
 | `middlewares/cors.go` | `CORS(cfg)` membungkus CORS Fiber dengan `AllowCredentials=true` dan origin eksplisit dari `CORS_ORIGINS`; daftar kosong tidak panic dan tidak mengizinkan origin lintas situs. |
 | `middlewares/origin_check.go` | `OriginCheck(cfg)` memeriksa header `Origin` (fallback `Referer`) untuk method tidak aman (`POST/PUT/PATCH/DELETE`). Origin harus cocok dengan `CORS_ORIGINS` atau host request sendiri; bila tidak cocok → `403 FORBIDDEN`. Request tanpa `Origin`/`Referer` (curl/Postman/test) tetap lolos. |
-| `middlewares/auth.go` | Verifikasi access token dari cookie `ms_at` (fallback `Authorization: Bearer`), cek sesi belum dicabut/kedaluwarsa, cek user, cek demo belum kedaluwarsa, isi Locals. |
+| `middlewares/auth.go` | Verifikasi JWT sesi dari cookie `ms_at` (fallback `Authorization: Bearer`), cek sesi belum dicabut/kedaluwarsa, cek user, cek demo belum kedaluwarsa, isi Locals. |
 | `middlewares/consent.go` | `RequireConsent(signal)` → `403 CONSENT_REQUIRED` dengan `details.signal`. Siap dipakai endpoint ingestion Phase 4. |
 | `middlewares/context.go` | Helper `CurrentUser`, `CurrentUserID`, `CurrentSessionID`. |
 
@@ -201,8 +201,8 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | File | Isi |
 |---|---|
 | `handlers/errors.go` | Error handler global (404/405/413/envelope), parser JSON 400, logging internal tanpa membocorkan cause. |
-| `handlers/cookies.go` | Set/clear cookie `ms_at` dan `ms_rt` (`HttpOnly`, `SameSite` sesuai `COOKIE_SAMESITE`, `Secure` sesuai `COOKIE_SECURE`, `Path` refresh dibatasi `/api/v1/auth`). |
-| `handlers/auth_handler.go` | Register, login, refresh, logout. Token **hanya** di cookie, bukan body. |
+| `handlers/cookies.go` | Set/clear cookie `ms_at` (`HttpOnly`, `SameSite` sesuai `COOKIE_SAMESITE`, `Secure` sesuai `COOKIE_SECURE`, `Path=/`, expiry = `JWT_SESSION_TTL`). |
+| `handlers/auth_handler.go` | Register, login, logout. Token **hanya** di cookie, bukan body. |
 | `handlers/me_handler.go` | `GET /me`. |
 | `handlers/consent_handler.go` | `GET/PUT /consents` + daftar `available_signals`. |
 | `handlers/health_handler.go` | `GET /healthz` + ping database (503 bila DB mati). |
@@ -230,12 +230,12 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `utils/validate_test.go` | email, kumpulan error per field, timezone, pagination bounds, meta. |
 | `dto/auth_test.go` | validasi register/consent, sinyal tak dikenal, mapping user tanpa password. |
 | `dto/insight_test.go` | validasi `date` (termasuk tanggal mustahil), mapping hasil recompute, `std_dev` turunan, `top_factors`/`conditions`, mapping dashboard/tren/explainer, dan penjaminan tidak ada `user_id` di JSON. |
-| `services/token_test.go` | issue/parse JWT, expired, secret salah, token rusak, hash refresh deterministik, sesi revoked/expired. |
+| `services/token_test.go` | issue/parse JWT, expiry sesuai TTL, token kedaluwarsa, secret salah, token rusak. |
 | `configs/config_test.go` | normalisasi port, helper env, validasi konfigurasi, `DATABASE_URL`, kombinasi cookie production (`SameSite=None` + `Secure`, production wajib `Secure`), dan validasi `CORS_ORIGINS` (wildcard/path ditolak). |
 | `handlers/errors_test.go` | envelope 400/404/500, cause internal tidak bocor. |
-| `handlers/cookies_test.go` | `Set-Cookie` memuat `HttpOnly`, `Secure`, dan `SameSite=None` saat dikonfigurasi cross-site, termasuk path refresh. |
+| `handlers/cookies_test.go` | `Set-Cookie` hanya `ms_at`, memuat `HttpOnly`, `Secure`, `SameSite=None`, dan `Path=/` saat dikonfigurasi cross-site. |
 | `middlewares/middlewares_test.go` | recover panic → 500, security headers, request ID, preflight CORS dengan credentials, penolakan origin asing, daftar origin kosong tanpa panic, dan `OriginCheck` (allowed/disallowed, fallback `Referer`, same-host, tanpa `Origin`, `GET`, `Origin: null`). |
-| `tests/auth_integration_test.go` | **Integration** dengan PostgreSQL nyata: register, duplicate 409, `/me`, consent awal & revoke, rotasi refresh, reuse token lama 401, logout mencabut sesi, login ulang, isolasi consent antar user, kredensial salah, 401 tanpa cookie, 404, 405, `/healthz`. |
+| `tests/auth_integration_test.go` | **Integration** dengan PostgreSQL nyata: register, duplicate 409, `/me`, consent awal & revoke, `/auth/refresh` 404 (endpoint dihapus), JWT tetap sama antar request, logout mencabut sesi, login ulang, isolasi consent antar user, kredensial salah, 401 tanpa cookie, 404, 405, `/healthz`. |
 | `seeder/demo_test.go` | Unit test generator demo: jumlah 30 hari, rentang nilai lolos CHECK, episode stres/burnout ada, top_factors valid, maksimal 3 quest/hari, determinisme seed. |
 | `tests/demo_integration_test.go` | **Integration** demo: `POST /demo/start` 201 + cookie, statistik lengkap, isolasi data, verifikasi tabel DB, sesi demo bisa akses `/me`, cleanup menghapus demo kedaluwarsa tanpa menyentuh demo aktif/user asli. |
 | `dto/checkin_test.go` | Unit test normalisasi note/tag/sleep dan validasi rentang check-in. |
@@ -258,7 +258,7 @@ ditambahkan ke `schema.sql` agar instalasi manual tetap lengkap.
 | `services/safety_service_test.go` | Unit test F8: deteksi streak mood berakhir hari ini/kemarin, pemutusan oleh mood normal/gap, persentil nearest-rank, dan status safety (aktif → `pause_quests`, idle → bantuan tetap tersedia). |
 | `tests/safety_integration_test.go` | **Integration** F8: status awal tanpa data, tombol manual + acknowledge, mood streak 3 hari + stres ≥ p90 personal, dedupe event harian, kata kunci pada catatan check-in (raw text tidak disimpan), kata kunci chat mencatat event, acknowledge lintas user 404, ketersediaan tanpa consent, validasi trigger/field asing/UUID, 401, dan 405. |
 | `dto/privacy_test.go` | Unit test konfirmasi `HAPUS` (case-insensitive, trim) dan penolakan konfirmasi kosong/salah. |
-| `tests/privacy_integration_test.go` | **Integration** F13: konfirmasi wajib, field asing ditolak, penghapusan akun + check-in/consent/sesi/coach/safety, cookie dibersihkan, access & refresh token lama tidak valid, isolasi user lain, katalog global tetap, 401, dan 405. |
+| `tests/privacy_integration_test.go` | **Integration** F13: konfirmasi wajib, field asing ditolak, penghapusan akun + check-in/consent/sesi/coach/safety, cookie dibersihkan, JWT lama tidak valid, isolasi user lain, katalog global tetap, 401, dan 405. |
 | `services/forecast_engine_test.go` | Unit test F10: metode linear untuk 7–13 hari, Holt-Winters untuk ≥ 14 hari, rentang `lower ≤ value ≤ upper`, nilai 0–1, backtest MAE 7 hari, data kurang, early feedback tanpa skor, `drivers` tidur/mood, dan masking check-in saat consent dicabut. |
 | `services/quest_engine_test.go` | Unit test F11: `sampleBeta` 0–1, alpha tinggi lebih sering menang, satu quest per kondisi, batas 3, determinisme seed, bucket waktu, dan reward. |
 | `dto/quest_test.go` | Unit test normalisasi aksi Indonesia/Inggris, penolakan aksi tak dikenal, dan validasi `quest_log_id` UUID. |
@@ -275,8 +275,7 @@ Base URL: `/api/v1`
 | `GET` | `/healthz` | — | Health check + status database |
 | `POST` | `/auth/register` | — | Registrasi akun + consent awal opsional |
 | `POST` | `/auth/login` | — | Login, membuat sesi |
-| `POST` | `/auth/refresh` | refresh cookie | Rotasi refresh token |
-| `POST` | `/auth/logout` | refresh cookie | Mencabut sesi + hapus cookie |
+| `POST` | `/auth/logout` | access cookie | Mencabut sesi + hapus cookie |
 | `GET` | `/me` | access cookie | Profil user aktif |
 | `DELETE` | `/me/data` | access cookie + body `{"confirm":"HAPUS"}` | Hapus akun + seluruh data turunan secara permanen |
 | `GET` | `/consents` | access cookie | Daftar consent + sinyal tersedia |
@@ -306,9 +305,8 @@ Base URL: `/api/v1`
 | `GET` | `/activity/rhythm` | access cookie + consent `tab_activity` | Peta ritme per jam, jam produktif, jam rawan, tren, confidence (`?days=1..30`) |
 
 Catatan:
-- Access token: **15 menit** (default, `JWT_ACCESS_TTL`).
-- Refresh token: **30 hari** (default, `JWT_REFRESH_TTL`), dirotasi setiap refresh.
-- Cookie: `ms_at` (path `/`) dan `ms_rt` (path `/api/v1/auth`), `HttpOnly`, `SameSite=Lax` (default), `Secure` otomatis aktif bila `APP_ENV != development` atau `COOKIE_SECURE=true`. Untuk deployment cross-site gunakan `COOKIE_SAMESITE=none` + `COOKIE_SECURE=true`; validasi config menolak start bila `SameSite=None` tanpa `Secure` atau `APP_ENV=production` tanpa `Secure`.
+- JWT sesi: **30 hari** (default, `JWT_SESSION_TTL`). Tidak ada refresh token; setelah kedaluwarsa user login ulang.
+- Cookie: `ms_at` (path `/`), `HttpOnly`, `SameSite=Lax` (default), `Secure` otomatis aktif bila `APP_ENV != development` atau `COOKIE_SECURE=true`. Untuk deployment cross-site gunakan `COOKIE_SAMESITE=none` + `COOKIE_SECURE=true`; validasi config menolak start bila `SameSite=None` tanpa `Secure` atau `APP_ENV=production` tanpa `Secure`.
 - Rate limit: global 120/menit/IP; endpoint auth 10/menit/IP; endpoint demo 5/menit/IP (dapat diatur lewat env).
 - `POST /demo/start` bersifat publik tetapi dibatasi rate limit karena membuat user + data sintetis. Response menyetel cookie sesi demo yang sama seperti login biasa.
 - Endpoint check-in memerlukan consent `checkin_data`. Tanpa consent, response `403 CONSENT_REQUIRED` dengan `details.signal`.
@@ -352,7 +350,7 @@ Catatan:
 - Keyword krisis pada catatan check-in dan chat langsung memicu layar bantuan (`severity=tinggi`) tetapi tidak membatalkan check-in atau menyimpan catatan ke `safety_events`.
 - `DELETE /me/data` **wajib** menyertakan body `{"confirm":"HAPUS"}` (case-insensitive setelah trim). Body kosong, nilai salah, atau field asing (mis. `user_id`) ditolak `400 VALIDATION_ERROR`.
 - Penghapusan berjalan dalam **satu transaksi** dengan satu `DELETE FROM users`; seluruh tabel turunan ikut terhapus lewat `ON DELETE CASCADE`. Bila salah satu langkah gagal, tidak ada yang terhapus.
-- Setelah berhasil, response membersihkan cookie `ms_at`/`ms_rt`. Access token lama menjadi `401` karena baris sesi ikut terhapus; refresh token lama juga `401`.
+- Setelah berhasil, response membersihkan cookie `ms_at`. JWT lama menjadi `401` karena baris sesi ikut terhapus.
 - Katalog global (`activity_tags`, `quests`, `condition_labels`) **tidak** dihapus karena bukan data milik user. Data pengguna lain tidak tersentuh.
 - Endpoint ini tidak memakai `RequireConsent`: hak menghapus data tidak boleh bergantung pada consent yang mungkin sudah dicabut.
 - `GET /forecast` memerlukan consent `typing_dynamics` (route + defense-in-depth di service). Deret forecast dibentuk dari `daily_summary` milik user; bila consent `checkin_data` dicabut, komponen tidur tidak dipakai dan bobot komponen lain dinormalisasi ulang.
@@ -392,8 +390,7 @@ Content-Type: application/json
 
 ```http
 HTTP/1.1 201 Created
-Set-Cookie: ms_at=...; HttpOnly; SameSite=Lax
-Set-Cookie: ms_rt=...; Path=/api/v1/auth; HttpOnly; SameSite=Lax
+Set-Cookie: ms_at=...; Path=/; HttpOnly; SameSite=Lax
 ```
 
 ```json
@@ -408,8 +405,7 @@ Set-Cookie: ms_rt=...; Path=/api/v1/auth; HttpOnly; SameSite=Lax
       "onboarded_at": "2026-12-11T10:47:11Z",
       "created_at": "2026-12-11T10:47:11Z"
     },
-    "access_expires_at": "2026-12-11T11:02:11Z",
-    "refresh_expires_at": "2027-01-10T10:47:11Z"
+    "access_expires_at": "2026-12-11T11:02:11Z"
   },
   "error": null
 }
@@ -421,7 +417,6 @@ Di production cross-site (`COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`) header c
 
 ```http
 Set-Cookie: ms_at=...; Path=/; Expires=...; HttpOnly; Secure; SameSite=None
-Set-Cookie: ms_rt=...; Path=/api/v1/auth; Expires=...; HttpOnly; Secure; SameSite=None
 ```
 
 ### 5.2 Login
@@ -435,28 +430,13 @@ Content-Type: application/json
 
 `200 OK` dengan bentuk body yang sama seperti register.
 
-### 5.3 Refresh & logout
+### 5.3 Logout
 
-```http
-POST /api/v1/auth/refresh
-Cookie: ms_rt=...
-```
-
-`200 OK` → cookie `ms_at`/`ms_rt` baru. Refresh token lama langsung dicabut; pemakaian ulang menghasilkan:
-
-```json
-{
-  "data": null,
-  "error": {
-    "code": "UNAUTHORIZED",
-    "message": "Sesi tidak valid atau sudah berakhir"
-  }
-}
-```
+Tidak ada endpoint refresh. Satu JWT berlaku sampai `JWT_SESSION_TTL` habis.
 
 ```http
 POST /api/v1/auth/logout
-Cookie: ms_rt=...
+Cookie: ms_at=...
 ```
 
 ```json
@@ -561,7 +541,6 @@ Body bersifat opsional; tanpa body, timezone default `Asia/Jakarta`.
       "created_at": "2026-12-11T12:24:37Z"
     },
     "access_expires_at": "2026-12-11T12:39:37Z",
-    "refresh_expires_at": "2027-01-10T12:24:37Z",
     "demo": {
       "synthetic": true,
       "notice": "Data demo bersifat sintetis untuk keperluan demonstrasi, bukan diagnosis klinis.",
@@ -599,7 +578,7 @@ Body bersifat opsional; tanpa body, timezone default `Asia/Jakarta`.
 ```
 
 Catatan demo:
-- Status `201` dan cookie `ms_at`/`ms_rt` langsung berlaku; frontend dapat memanggil endpoint terproteksi tanpa register.
+- Status `201` dan cookie `ms_at` langsung berlaku; frontend dapat memanggil endpoint terproteksi tanpa register.
 - Seluruh data (user, sesi, 30 check-in, ±120 feature window, 30 ringkasan harian, 6 baseline, 3 klaster fokus, 7 forecast, hingga 21 quest log, 6 consent) dibuat dalam **satu transaksi**. Bila seeding gagal, user demo tidak tertinggal.
 - Akun demo tidak punya `email`/`password_hash`, sehingga tidak bisa login lewat password.
 - Data bersifat sintetis dan deterministik (seed `2027`). Response selalu menyatakan `synthetic: true` + `notice`.
@@ -1309,7 +1288,7 @@ Konfirmasi salah atau field asing:
 Catatan:
 - `confirm` tidak peka huruf besar/kecil dan di-trim, tetapi frasa lain seperti `YA`, `DELETE`, atau `HAPUS SEMUA` tetap ditolak.
 - Setelah sukses, seluruh data user (check-in, window, ringkasan ML, focus cluster, chat coach, safety event, quest log, sesi, consent) hilang permanen dan tidak dapat dipulihkan.
-- Response juga mengirim `Set-Cookie` kedaluwarsa untuk `ms_at` dan `ms_rt`; klien harus menganggap user sudah logout.
+- Response juga mengirim `Set-Cookie` kedaluwarsa untuk `ms_at`; klien harus menganggap user sudah logout.
 
 ### 5.15 Health check
 
@@ -1779,7 +1758,7 @@ GET /api/v1/activity/rhythm?days=7
 | `VALIDATION_ERROR` | 400 | Field tidak valid |
 | `INVALID_JSON` | 400 | Body kosong/JSON rusak |
 | `UNAUTHORIZED` | 401 | Token tidak ada/tidak valid, kredensial salah, sesi berakhir |
-| `TOKEN_EXPIRED` | 401 | Access token kedaluwarsa (frontend memanggil refresh) |
+| `TOKEN_EXPIRED` | 401 | JWT sesi kedaluwarsa (frontend mengarahkan user ke login) |
 | `CONSENT_REQUIRED` | 403 | Consent sinyal belum diberikan (`details.signal`) |
 | `NOT_FOUND` | 404 | Endpoint/data tidak ditemukan |
 | `EMAIL_TAKEN` | 409 | Email sudah terdaftar |
@@ -1807,8 +1786,8 @@ Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`featur
 ## 8. Keamanan & privasi yang diterapkan
 
 1. Password di-hash **bcrypt** (cost default 12, divalidasi 10–15).
-2. Refresh token disimpan sebagai **hash SHA-256**; token asli hanya ada di cookie klien.
-3. Rotasi refresh token + pencabutan sesi saat logout.
+2. JWT sesi disimpan di cookie `httpOnly`; server memverifikasi sesi ke database pada setiap request.
+3. Logout/hapus akun mencabut baris `auth_sessions`, sehingga JWT lama langsung ditolak.
 4. Setiap request terautentikasi memverifikasi sesi ke database (bukan hanya tanda tangan JWT).
 5. Tidak ada token di body response (anti-XSS).
 6. CORS dibatasi daftar origin eksplisit dari env (`CORS_ORIGINS`), memakai `AllowCredentials=true` untuk cookie. Wildcard ditolak saat validasi config; `OriginCheck` menolak request tidak aman dari origin asing dengan `403 FORBIDDEN` sebagai pertahanan CSRF tambahan.
@@ -1839,7 +1818,7 @@ Tidak ada perubahan skema pada Phase 0–10: seluruh tabel yang dipakai (`featur
 31. **Acknowledge bersifat user-scoped.** Event milik user lain menghasilkan `404`; event yang sudah diakui tidak diakui ulang dan tidak membuat event mood baru pada hari referensi yang sama.
 32. **Penghapusan data bersifat destruktif dan eksplisit.** `DELETE /me/data` mewajibkan body `{"confirm":"HAPUS"}`; tanpa konfirmasi, request ditolak `400` dan tidak ada baris yang terhapus.
 33. **Penghapusan berjalan atomik.** Satu `DELETE FROM users` di dalam transaksi memanfaatkan `ON DELETE CASCADE`, sehingga check-in, window, tabel ML, coach, safety, quest, consent, dan sesi tidak meninggalkan data yatim. Kegagalan transaksi membatalkan seluruh penghapusan.
-34. **Sesi ikut mati setelah penghapusan.** `auth_sessions` cascade dari `users`; access token lama menjadi `401` dan refresh token lama tidak dapat dipakai. Handler juga mengirim cookie kedaluwarsa untuk `ms_at` dan `ms_rt`.
+34. **Sesi ikut mati setelah penghapusan.** `auth_sessions` cascade dari `users`; JWT lama menjadi `401`. Handler juga mengirim cookie kedaluwarsa untuk `ms_at`.
 35. **Forecast hanya membaca agregat milik user.** `GET /forecast` memakai `user_id` dari sesi, memerlukan consent `typing_dynamics`, dan tidak menyimpan/mengembalikan data mentah. Bila `checkin_data` dicabut, komponen tidur di-mask dan bukan tetap dipakai dari cache.
 36. **Forecast bukan diagnosis.** `burnout_risk` adalah proyeksi statistik 0–1 dari beban perilaku, dengan rentang yang melebar sesuai horizon. Disclaimer selalu disertakan; tidak ada klaim klinis.
 37. **Quest tidak memakai data mentah.** `GET /quests/today` hanya memakai kondisi harian dan angka ringkasan; `explanation` berisi kondisi, alpha/beta, sampel, bucket, dan skor agregat. Tidak ada catatan atau teks pengguna.
@@ -2022,7 +2001,7 @@ menggantung).
 
 `TestSafetyFlow` memverifikasi: status awal tanpa data tetap menampilkan bantuan, `mood_streak` yang dipaksa klien tanpa data menghasilkan `409`, tombol manual membuat satu event dan acknowledge menghentikan `pause_quests`, mood rendah 3 hari + stres di atas p90 personal memicu `mood_streak` dengan evidence angka, GET berulang tidak menduplikasi event harian, catatan check-in “ingin hidup” tidak menyimpan teks asli (hanya `matched_rule=bunuh_diri`), chat krisis mencatat `keyword` dan mengembalikan `event_id`, user lain tidak dapat acknowledge event (`404`), endpoint safety tetap `200` tanpa consent, serta validasi trigger/field asing/UUID, `401`, dan `405`.
 
-`TestPrivacyFlow` memverifikasi: konfirmasi `HAPUS` wajib (body kosong, nilai salah, dan field `user_id` ditolak `400`), `GET /me/data` menghasilkan `405`, penghapusan tanpa auth `401`, akun + check-in/consent/sesi/coach/safety hilang setelah `DELETE`, cookie `ms_at`/`ms_rt` dibersihkan, access token lama dan refresh token lama tidak valid, user lain tetap utuh beserta consent-nya, dan response tidak membocorkan `user_id`/password.
+`TestPrivacyFlow` memverifikasi: konfirmasi `HAPUS` wajib (body kosong, nilai salah, dan field `user_id` ditolak `400`), `GET /me/data` menghasilkan `405`, penghapusan tanpa auth `401`, akun + check-in/consent/sesi/coach/safety hilang setelah `DELETE`, cookie `ms_at` dibersihkan dan JWT lama tidak valid, user lain tetap utuh beserta consent-nya, dan response tidak membocorkan `user_id`/password.
 
 `TestPhase11ForecastQuestWeekly` memverifikasi: forecast 21 hari menghasilkan `holt_winters`, 7 titik target mulai besok, rentang valid, `drivers` + `backtest_mae` terisi, dan GET ulang tetap 7 baris; laporan mingguan `siap` dengan 7 hari data, ringkasan, dan tepat dua refleksi; quest harian maksimal 3 dengan `coach_text`/`explanation`; feedback `later`, `started`, `done`, `selesai` ulang → `409 QUEST_COMPLETED`, `GET /quests/today` tetap `status=done`, dan penolakan `done → skipped`; safety pause + acknowledge; validasi aksi/UUID/metode; isolasi respons user lain `404`; serta pencabutan consent typing memblokir forecast/quest/weekly dengan `403`.
 
@@ -2031,14 +2010,13 @@ menggantung).
 | Skenario | Hasil |
 |---|---|
 | `GET /healthz` | `200`, database `up` |
-| Register | `201`, cookie `ms_at` + `ms_rt` ter-set, body tanpa token |
+| Register | `201`, cookie `ms_at` ter-set, body tanpa token |
 | Duplicate register | `409 EMAIL_TAKEN` |
 | Login password salah | `401 UNAUTHORIZED` |
 | `GET /me` tanpa cookie | `401 UNAUTHORIZED` |
 | `GET /me` dengan cookie | `200` |
 | `PUT /consents` revoke | `200`, `granted=false` + `revoked_at` |
-| Refresh | `200`, refresh token berubah |
-| Reuse refresh token lama | `401` |
+| Refresh endpoint dihapus | `404` |
 | Logout lalu `GET /me` | `401` |
 | Endpoint tidak dikenal | `404 NOT_FOUND` |
 | Metode salah pada endpoint ada | `405 METHOD_NOT_ALLOWED` |
@@ -2097,7 +2075,7 @@ menggantung).
 | `DELETE /me/data` tanpa body / `confirm` salah / field asing | `400 VALIDATION_ERROR`, user tetap ada |
 | `DELETE /me/data` tanpa auth / metode salah | `401 UNAUTHORIZED` / `405 METHOD_NOT_ALLOWED` |
 | `DELETE /me/data` dengan `confirm` benar | `200`, akun + seluruh data turunan terhapus, cookie dibersihkan |
-| Access/refresh token lama setelah hapus | `401`, sesi tidak dapat dilanjutkan |
+| JWT lama setelah hapus | `401`, sesi tidak dapat dilanjutkan |
 | `GET /forecast` (21+ hari data) | `200`, `status=siap`, `method=holt_winters`, 7 titik + rentang, `drivers` + `backtest_mae` |
 | `GET /forecast` ulang | `200`, tetap 7 baris untuk tanggal generate (idempoten) |
 | `GET /forecast` data < 7 hari / tanpa data | `200`, `belum_cukup_data` + `days_needed` + `feedback` (data tersedia) / `belum_ada_data` tanpa prediksi basi |
@@ -2214,7 +2192,7 @@ Urutan yang sudah disepakati:
 9. **Phase 10 — Privacy center (F13)** ✅ **Selesai**
    - `DELETE /v1/me/data` + konfirmasi eksplisit `HAPUS`
    - Satu transaksi `DELETE FROM users`, cascade seluruh tabel turunan
-   - Cookie/sesi dibersihkan; access & refresh token lama tidak valid
+   - Cookie/sesi dibersihkan; JWT lama tidak valid
    - Tidak ada perubahan skema
 10. **Phase 11 — Should (F10, F11, F12/X7)** ✅ **Selesai**
     - `GET /v1/forecast`: Holt-Winters/linear, 7 hari + rentang, `drivers`, status data
@@ -2232,12 +2210,12 @@ Setiap fase mengikuti prosedur yang sama: implementasi → `gofmt` → `go vet` 
 
 1. Klien memanggil `POST /api/v1/demo/start` (body opsional `timezone`).
 2. `DemoService.Start` memvalidasi timezone lalu membangun user demo (`is_demo=true`, `demo_expires_at=now+DEMO_TTL`, tanpa email/password).
-3. `BuildSession` membuat sesi database + access/refresh token (kode yang sama dengan login biasa).
+3. `BuildSession` membuat sesi database + JWT; sesi demo memakai `DEMO_TTL` agar tidak hidup lebih lama dari akun demo.
 4. Dalam **satu transaksi**:
    - user demo disimpan,
    - `DemoSeeder` menghasilkan dan menyimpan seluruh data sintetis,
    - sesi autentikasi disimpan.
-5. Handler menyetel cookie `ms_at`/`ms_rt` dan mengembalikan statistik data demo.
+5. Handler menyetel cookie `ms_at` dan mengembalikan statistik data demo.
 6. Scheduler in-process menjalankan `CleanupExpiredDemos` saat startup lalu setiap `DEMO_CLEANUP_INTERVAL` (default 1 jam). Menghapus `users` demo kedaluwarsa; seluruh anak tabel ikut terhapus lewat `ON DELETE CASCADE`.
 
 ### 13.2 Isi data sintetis
@@ -2805,7 +2783,7 @@ Content-Type: application/json
 | Field asing | Ditolak `400 VALIDATION_ERROR` (termasuk `user_id`) |
 | Metode lain | `405 METHOD_NOT_ALLOWED` (via `knownPaths`) |
 | Sukses | `200` + `{deleted, deleted_at, message}` |
-| Cookie | `ms_at` dan `ms_rt` dikirim kedaluwarsa |
+| Cookie | `ms_at` dikirim kedaluwarsa |
 | Consent | Tidak diperlukan; hak hapus tidak boleh diblokir consent |
 
 `user_id` **selalu** diambil dari sesi (`middlewares.CurrentUser`), tidak pernah dari body. Dengan demikian user tidak dapat menghapus akun orang lain.
@@ -2821,8 +2799,8 @@ Content-Type: application/json
 
 ### 21.4 Dampak pada sesi
 
-- `auth_sessions` ikut terhapus lewat cascade, sehingga access token lama gagal verifikasi sesi → `401`.
-- Refresh token lama juga `401` karena baris sesi tidak ada.
+- `auth_sessions` ikut terhapus lewat cascade, sehingga JWT lama gagal verifikasi sesi → `401`.
+- JWT lama juga `401` karena baris sesi tidak ada.
 - Handler tetap mengirim `Set-Cookie` kedaluwarsa agar browser langsung membersihkan cookie.
 - Frontend harus menganggap user logout dan mengarahkan ke halaman awal.
 
@@ -2988,7 +2966,7 @@ Alur respons (`POST /quests/:id/respond` atau `POST /feedback`):
 - [x] Privasi: body kosong, konfirmasi salah, dan field asing ditolak tanpa menghapus data.
 - [x] Privasi: penghapusan berjalan dalam satu transaksi dan memanfaatkan cascade seluruh tabel turunan.
 - [x] Privasi: akun, consent, sesi, check-in, coach, dan safety event benar-benar hilang setelah penghapusan.
-- [x] Privasi: cookie `ms_at`/`ms_rt` dibersihkan; access dan refresh token lama tidak valid.
+- [x] Privasi: cookie `ms_at` dibersihkan; JWT lama tidak valid.
 - [x] Privasi: pengguna lain tidak tersentuh; katalog global (`activity_tags`, `quests`, `condition_labels`) tetap ada.
 - [x] Privasi: tidak ada perubahan skema; cascade sudah tersedia di migrasi dan `schema.sql`.
 - [x] Forecast: `GET /v1/forecast` terhubung, memakai `user_id` dari sesi dan consent `typing_dynamics`.

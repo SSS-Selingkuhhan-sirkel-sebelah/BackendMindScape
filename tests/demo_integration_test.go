@@ -42,8 +42,7 @@ func TestDemoStartAndCleanup(t *testing.T) {
 		DBConnMaxLifetimeMin:  5,
 		DBConnMaxIdleTimeMin:  2,
 		JWTAccessSecret:       strings.Repeat("integration-demo-secret-", 2),
-		JWTAccessTTL:          15 * time.Minute,
-		JWTRefreshTTL:         24 * time.Hour,
+		JWTSessionTTL:         24 * time.Hour,
 		CookieSecure:          false,
 		CookieSameSite:        "lax",
 		BcryptCost:            10,
@@ -105,7 +104,7 @@ func TestDemoStartAndCleanup(t *testing.T) {
 	if len(body.Demo.Episodes) != 2 {
 		t.Fatalf("known episodes = %d, want 2", len(body.Demo.Episodes))
 	}
-	if client.cookies["ms_at"] == "" || client.cookies["ms_rt"] == "" {
+	if client.cookies["ms_at"] == "" {
 		t.Fatal("cookie sesi demo tidak diset")
 	}
 

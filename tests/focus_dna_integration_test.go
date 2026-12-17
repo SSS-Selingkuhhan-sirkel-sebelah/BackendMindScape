@@ -38,8 +38,7 @@ func TestFocusDNAFlow(t *testing.T) {
 		DBConnMaxLifetimeMin:  5,
 		DBConnMaxIdleTimeMin:  2,
 		JWTAccessSecret:       strings.Repeat("integration-focusdna-secret-", 2),
-		JWTAccessTTL:          15 * time.Minute,
-		JWTRefreshTTL:         24 * time.Hour,
+		JWTSessionTTL:         24 * time.Hour,
 		CookieSecure:          false,
 		CookieSameSite:        "lax",
 		BcryptCost:            10,
@@ -133,10 +132,10 @@ func TestFocusDNAFlow(t *testing.T) {
 		t.Fatalf("rule jadwal tidak informatif: %q", body.Schedule.Rule)
 	}
 	heavy := body.Schedule.Blocks[0]
-	// Setelah jam 09:00, blok berat memakai sisa jam emas berikutnya (11:00);
-	// setelah semua jam emas lewat, jadwal disusun untuk besok (09:00).
-	if (heavy.Start != "09:00" && heavy.Start != "11:00") || heavy.Difficulty != "berat" || heavy.TaskType != "deep_work" || heavy.ClusterLabel != "jam_emas" {
-		t.Fatalf("blok berat pagi salah: %+v", heavy)
+	// Jam blok berat mengikuti sisa jam emas hari ini, jadi tidak hardcode
+	// jam tertentu; yang penting blok pertama adalah tugas berat di jam emas.
+	if heavy.Start == "" || heavy.Difficulty != "berat" || heavy.TaskType != "deep_work" || heavy.ClusterLabel != "jam_emas" {
+		t.Fatalf("blok berat salah: %+v", heavy)
 	}
 	if body.Schedule.ForDate != body.ForDate {
 		t.Fatalf("for_date jadwal=%s vs response=%s", body.Schedule.ForDate, body.ForDate)

@@ -40,8 +40,7 @@ func TestAuthConsentFlow(t *testing.T) {
 		DBConnMaxLifetimeMin:  5,
 		DBConnMaxIdleTimeMin:  2,
 		JWTAccessSecret:       strings.Repeat("integration-test-secret-", 2),
-		JWTAccessTTL:          15 * time.Minute,
-		JWTRefreshTTL:         24 * time.Hour,
+		JWTSessionTTL:         24 * time.Hour,
 		CookieSecure:          false,
 		CookieSameSite:        "lax",
 		BcryptCost:            10,
@@ -88,8 +87,11 @@ func TestAuthConsentFlow(t *testing.T) {
 	if strings.Contains(env.raw, "password_hash") || strings.Contains(env.raw, "ms_at") {
 		t.Fatal("response register membocorkan hash/token")
 	}
-	if alice.cookies["ms_at"] == "" || alice.cookies["ms_rt"] == "" {
+	if alice.cookies["ms_at"] == "" {
 		t.Fatal("cookie autentikasi tidak diset")
+	}
+	if _, ok := alice.cookies["ms_rt"]; ok {
+		t.Fatal("cookie refresh tidak boleh ada pada sesi JWT tunggal")
 	}
 	var registerBody struct {
 		User struct {
@@ -156,25 +158,21 @@ func TestAuthConsentFlow(t *testing.T) {
 		t.Fatal("consent tab_activity tidak berubah menjadi revoked")
 	}
 
-	// 6. Rotasi refresh token.
-	oldRefresh := alice.cookies["ms_rt"]
-	resp, env = alice.do(t, "POST", "/api/v1/auth/refresh", nil)
+	// 6. Endpoint refresh sudah tidak ada; sesi memakai satu JWT.
+	oldAccess := alice.cookies["ms_at"]
+	resp, _ = alice.do(t, "POST", "/api/v1/auth/refresh", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("refresh status = %d, want 404 (endpoint dihapus)", resp.StatusCode)
+	}
+	if alice.cookies["ms_at"] != oldAccess {
+		t.Fatal("JWT tidak boleh berubah tanpa login ulang")
+	}
+	resp, env = alice.do(t, "GET", "/api/v1/me", nil)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("refresh status = %d body=%s", resp.StatusCode, env.raw)
-	}
-	if alice.cookies["ms_rt"] == oldRefresh {
-		t.Fatal("refresh token tidak dirotasi")
+		t.Fatalf("me dengan JWT lama = %d body=%s", resp.StatusCode, env.raw)
 	}
 
-	// 7. Token lama tidak boleh dipakai lagi.
-	reuse := newTestClient(app)
-	reuse.cookies["ms_rt"] = oldRefresh
-	resp, _ = reuse.do(t, "POST", "/api/v1/auth/refresh", nil)
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("reuse refresh status = %d, want 401", resp.StatusCode)
-	}
-
-	// 8. Logout mencabut sesi.
+	// 7. Logout mencabut sesi.
 	resp, env = alice.do(t, "POST", "/api/v1/auth/logout", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("logout status = %d body=%s", resp.StatusCode, env.raw)
@@ -184,7 +182,7 @@ func TestAuthConsentFlow(t *testing.T) {
 		t.Fatalf("me setelah logout status = %d, want 401", resp.StatusCode)
 	}
 
-	// 9. Login ulang & isolasi data antar user.
+	// 8. Login ulang & isolasi data antar user.
 	alice = newTestClient(app)
 	resp, env = alice.do(t, "POST", "/api/v1/auth/login", map[string]any{
 		"email": aliceEmail, "password": "rahasia12345",
@@ -214,7 +212,7 @@ func TestAuthConsentFlow(t *testing.T) {
 		t.Fatalf("bob melihat consent user lain: %d", len(bobConsents.Consents))
 	}
 
-	// 10. Kredensial salah & endpoint tanpa auth.
+	// 9. Kredensial salah & endpoint tanpa auth.
 	resp, _ = newTestClient(app).do(t, "POST", "/api/v1/auth/login", map[string]any{
 		"email": aliceEmail, "password": "salah-sekali",
 	})
@@ -226,7 +224,7 @@ func TestAuthConsentFlow(t *testing.T) {
 		t.Fatalf("me tanpa cookie status = %d, want 401", resp.StatusCode)
 	}
 
-	// 11. Endpoint tidak dikenal -> 404 dengan envelope.
+	// 10. Endpoint tidak dikenal -> 404 dengan envelope.
 	resp, env = alice.do(t, "GET", "/api/v1/tidak-ada", nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown endpoint status = %d body=%s", resp.StatusCode, env.raw)
@@ -239,13 +237,13 @@ func TestAuthConsentFlow(t *testing.T) {
 		t.Fatalf("kode error = %q, want NOT_FOUND", notFound.Code)
 	}
 
-	// 12. Metode salah pada endpoint yang ada -> 405.
+	// 11. Metode salah pada endpoint yang ada -> 405.
 	resp, _ = newTestClient(app).do(t, "GET", "/api/v1/auth/login", nil)
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("wrong method status = %d, want 405", resp.StatusCode)
 	}
 
-	// 13. Health check.
+	// 12. Health check.
 	resp, env = newTestClient(app).do(t, "GET", "/healthz", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz status = %d body=%s", resp.StatusCode, env.raw)

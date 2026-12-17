@@ -1,6 +1,10 @@
 package services
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"time"
 
@@ -10,20 +14,28 @@ import (
 	"github.com/google/uuid"
 )
 
-// BuildSession membuat sesi database + pasangan token tanpa menyimpannya.
-// Dipakai bersama oleh AuthService (register/login/refresh) dan DemoService.
-func BuildSession(userID uuid.UUID, userAgent string, cfg *config.Config) (*users.AuthSession, *TokenPair, error) {
-	rawRefresh, hash, err := generateRefreshToken()
+// BuildSession membuat sesi database + JWT tanpa menyimpannya.
+// Masa berlaku JWT sama dengan masa berlaku sesi (tanpa refresh token).
+// sessionTTL opsional: bila kosong memakai cfg.JWTSessionTTL; demo memakai
+// batas kedaluwarsa akun demo agar sesi tidak melewati umur akun.
+func BuildSession(userID uuid.UUID, userAgent string, cfg *config.Config, sessionTTL ...time.Duration) (*users.AuthSession, *TokenPair, error) {
+	ttl := cfg.JWTSessionTTL
+	if len(sessionTTL) > 0 && sessionTTL[0] > 0 {
+		ttl = sessionTTL[0]
+	}
+
+	// Kolom refresh_token_hash tetap NOT NULL di skema; diisi penanda acak
+	// internal yang tidak pernah dikirim ke klien dan tidak dipakai untuk login.
+	placeholder, err := randomTokenHash()
 	if err != nil {
 		return nil, nil, utils.Internal(err)
 	}
 
 	now := time.Now().UTC()
 	sessionID := uuid.New()
-	refreshExpiresAt := now.Add(cfg.JWTRefreshTTL)
+	expiresAt := now.Add(ttl)
 
-	accessToken, accessExpiresAt, err := IssueAccessToken(
-		cfg.JWTAccessSecret, cfg.JWTAccessTTL, userID, sessionID)
+	token, _, err := IssueAccessToken(cfg.JWTAccessSecret, ttl, userID, sessionID)
 	if err != nil {
 		return nil, nil, utils.Internal(err)
 	}
@@ -39,17 +51,25 @@ func BuildSession(userID uuid.UUID, userAgent string, cfg *config.Config) (*user
 	session := &users.AuthSession{
 		ID:               sessionID,
 		UserID:           userID,
-		RefreshTokenHash: hash,
+		RefreshTokenHash: placeholder,
 		UserAgent:        agent,
-		ExpiresAt:        refreshExpiresAt,
+		ExpiresAt:        expiresAt,
 		CreatedAt:        now,
 	}
 
 	return session, &TokenPair{
-		AccessToken:      accessToken,
-		RefreshToken:     rawRefresh,
-		SessionID:        sessionID,
-		AccessExpiresAt:  accessExpiresAt,
-		RefreshExpiresAt: refreshExpiresAt,
+		AccessToken:     token,
+		SessionID:       sessionID,
+		AccessExpiresAt: expiresAt,
 	}, nil
+}
+
+// randomTokenHash menghasilkan hash acak untuk kolom placeholder sesi.
+func randomTokenHash() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(base64.RawURLEncoding.EncodeToString(buf)))
+	return hex.EncodeToString(sum[:]), nil
 }

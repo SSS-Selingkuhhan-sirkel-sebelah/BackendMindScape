@@ -19,7 +19,7 @@ func cookieSameSite(cfg *config.Config) string {
 	}
 }
 
-// setAuthCookies menaruh access & refresh token di cookie httpOnly.
+// setAuthCookies menaruh JWT sesi di cookie httpOnly.
 // Token tidak pernah dikembalikan di body JSON.
 func setAuthCookies(c *fiber.Ctx, cfg *config.Config, pair *services.TokenPair) {
 	c.Cookie(&fiber.Cookie{
@@ -32,32 +32,19 @@ func setAuthCookies(c *fiber.Ctx, cfg *config.Config, pair *services.TokenPair) 
 		Secure:   cfg.CookieSecure,
 		SameSite: cookieSameSite(cfg),
 	})
+}
+
+// clearAuthCookies menghapus cookie sesi saat logout / sesi tidak valid.
+func clearAuthCookies(c *fiber.Ctx, cfg *config.Config) {
 	c.Cookie(&fiber.Cookie{
-		Name:     config.RefreshCookieName,
-		Value:    pair.RefreshToken,
-		Path:     "/api/v1/auth",
+		Name:     config.AccessCookieName,
+		Value:    "",
+		Path:     "/",
 		Domain:   cfg.CookieDomain,
-		Expires:  pair.RefreshExpiresAt,
+		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
 		HTTPOnly: true,
 		Secure:   cfg.CookieSecure,
 		SameSite: cookieSameSite(cfg),
 	})
-}
-
-// clearAuthCookies menghapus kedua cookie saat logout / sesi tidak valid.
-func clearAuthCookies(c *fiber.Ctx, cfg *config.Config) {
-	expired := time.Unix(0, 0)
-	for _, cookie := range []*fiber.Cookie{
-		{Name: config.AccessCookieName, Path: "/"},
-		{Name: config.RefreshCookieName, Path: "/api/v1/auth"},
-	} {
-		cookie.Value = ""
-		cookie.Expires = expired
-		cookie.MaxAge = -1
-		cookie.Domain = cfg.CookieDomain
-		cookie.HTTPOnly = true
-		cookie.Secure = cfg.CookieSecure
-		cookie.SameSite = cookieSameSite(cfg)
-		c.Cookie(cookie)
-	}
 }

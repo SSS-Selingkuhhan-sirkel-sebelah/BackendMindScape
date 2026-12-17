@@ -166,12 +166,11 @@ func FromUser(u *users.User) UserResponse {
 	return resp
 }
 
-// AuthResponse dikembalikan setelah register/login/refresh.
+// AuthResponse dikembalikan setelah register/login (JWT tunggal tanpa refresh).
 // Token tidak ikut di body karena disimpan di cookie httpOnly.
 type AuthResponse struct {
-	User             UserResponse `json:"user"`
-	AccessExpiresAt  time.Time    `json:"access_expires_at"`
-	RefreshExpiresAt time.Time    `json:"refresh_expires_at"`
+	User            UserResponse `json:"user"`
+	AccessExpiresAt time.Time    `json:"access_expires_at"`
 }
 
 // ConsentResponse adalah representasi satu baris consent.

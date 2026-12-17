@@ -73,7 +73,12 @@ func (s *DemoService) Start(ctx context.Context, in DemoStartInput) (*DemoStartR
 		UpdatedAt:     now,
 	}
 
-	session, pair, err := BuildSession(userID, in.UserAgent, s.cfg)
+	// Sesi demo tidak boleh hidup lebih lama dari akun demo maupun sesi biasa.
+	sessionTTL := s.cfg.DemoTTL
+	if s.cfg.JWTSessionTTL > 0 && s.cfg.JWTSessionTTL < sessionTTL {
+		sessionTTL = s.cfg.JWTSessionTTL
+	}
+	session, pair, err := BuildSession(userID, in.UserAgent, s.cfg, sessionTTL)
 	if err != nil {
 		return nil, err
 	}

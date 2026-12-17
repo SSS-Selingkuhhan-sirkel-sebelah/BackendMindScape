@@ -271,7 +271,7 @@ Mari kita ikuti satu request sederhana:
 
 ```
 GET /api/v1/insights/today
-Cookie: ms_at=<access token>
+Cookie: ms_at=<JWT sesi>
 ```
 
 ### Langkah 1 — Fiber menerima request
@@ -434,8 +434,7 @@ Analogi: membuka restoran.
 `configs/config.go` membaca `.env` dan environment proses. Nilai penting:
 
 - `PORT`, `DB_*`, `JWT_SECRET`
-- `JWT_ACCESS_TTL` (default 15 menit)
-- `JWT_REFRESH_TTL` (default 30 hari)
+- `JWT_SESSION_TTL` (default 30 hari, mis. `720h`)
 - `CORS_ORIGINS` (origin eksplisit, tanpa wildcard, untuk CORS credentials + `OriginCheck`)
 - `COOKIE_DOMAIN`, `COOKIE_SECURE`, `COOKIE_SAMESITE` (`none` wajib `Secure`; production wajib `Secure`)
 - rate limit: global, auth, demo, coach
@@ -542,8 +541,8 @@ Ini folder terbesar. Beberapa file penting:
 
 | File | Perannya |
 |---|---|
-| `auth_service.go` | register, login, refresh, logout, sesi |
-| `token.go` | membuat & mem-parsing JWT, hash refresh token |
+| `auth_service.go` | register, login, logout, sesi |
+| `token.go` | membuat & mem-parsing JWT sesi |
 | `consent_service.go` | membaca & mengubah consent |
 | `demo_service.go` | membuat akun demo + data sintetis |
 | `checkin_service.go` | upsert check-in, validasi tanggal lokal |
@@ -570,13 +569,13 @@ Handler membaca request dan menulis response. Contoh tanggung jawabnya:
 - `auth_handler.go` → set/clear cookie.
 - `checkin_handler.go` → parse body, panggil service.
 - `errors.go` → mengubah error menjadi envelope JSON.
-- `cookies.go` → konfigurasi cookie `ms_at` dan `ms_rt`.
+- `cookies.go` → konfigurasi cookie sesi `ms_at`.
 
 Handler sengaja tipis agar mudah diuji dan tidak bercampur dengan algoritma.
 
 ### 4.9 `middlewares/` — pemeriksa lintas fitur
 
-- `auth.go` → validasi access token & sesi.
+- `auth.go` → validasi JWT sesi & sesi database.
 - `consent.go` → pastikan consent sinyal tertentu.
 - `context.go` → helper mengambil `user_id`.
 - `logger.go` → log request.
@@ -685,7 +684,7 @@ Kode error yang sering muncul:
 | `VALIDATION_ERROR` | 400 | Input tidak valid |
 | `INVALID_JSON` | 400 | Body bukan JSON yang valid |
 | `UNAUTHORIZED` | 401 | Belum login / token tidak valid |
-| `TOKEN_EXPIRED` | 401 | Access token kedaluwarsa |
+| `TOKEN_EXPIRED` | 401 | JWT sesi kedaluwarsa |
 | `FORBIDDEN` | 403 | Tidak punya izin |
 | `CONSENT_REQUIRED` | 403 | Consent sinyal belum diberikan |
 | `NOT_FOUND` | 404 | Data tidak ditemukan |
@@ -712,26 +711,23 @@ ctx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
 defer cancel()
 ```
 
-### 5.3 Autentikasi: dua cookie, dua peran
+### 5.3 Autentikasi: satu JWT sesi
 
-Mindscape memakai **dua token**:
+Mindscape memakai **satu token**:
 
 | Token | Nama cookie | Umur | Sifat | Disimpan di DB? |
 |---|---|---|---|---|
-| Access token | `ms_at` | 15 menit | JWT | Tidak |
-| Refresh token | `ms_rt` | 30 hari | Opaque acak | Hanya **hash**-nya |
+| JWT sesi | `ms_at` | `JWT_SESSION_TTL` (default 30 hari) | JWT HS256 | Hanya baris sesi (`id`, `expires_at`), bukan tokennya |
 
-Kenapa dua?
+Kenapa satu token?
 
-- Access token pendek: kalau bocor, dampaknya singkat.
-- Refresh token panjang: pengguna tidak perlu login terus.
-- Refresh token dirotasi setiap kali dipakai.
-- Kalau refresh token dicuri dan dipakai, sesi bisa dicabut.
+- Lebih sederhana: tidak ada refresh token, rotasi, atau retry khusus di frontend.
+- Umur sesi diatur lewat env `JWT_SESSION_TTL` (mis. `720h` = 30 hari).
+- Setelah kedaluwarsa, pengguna login ulang.
 
-Kenapa hanya hash yang disimpan?
-
-Karena database bisa bocor. Kalau yang disimpan token asli, penyerang bisa
-langsung memakainya. Dengan hash SHA-256, token asli tidak bisa dipulihkan.
+Walaupun JWT bersifat stateless, setiap request tetap memeriksa baris
+`auth_sessions` di database. Artinya logout dan hapus akun **langsung**
+mencabut akses, meskipun JWT belum kedaluwarsa.
 
 Cookie diset `HttpOnly`, artinya JavaScript di browser **tidak bisa** membaca
 token. Ini melindungi dari XSS.
@@ -917,7 +913,7 @@ Jangan panik. Kita kelompokkan menjadi empat keluarga.
 | Tabel | Isi | Analogi |
 |---|---|---|
 | `users` | akun, timezone, status demo | kartu identitas |
-| `auth_sessions` | sesi refresh token (hash saja) | daftar perangkat yang login |
+| `auth_sessions` | sesi login (JWT `sid`, expiry) | daftar perangkat yang login |
 | `consents` | izin per sinyal | lembar persetujuan |
 
 `users` punya constraint penting:
@@ -1041,7 +1037,7 @@ Beberapa contoh:
 | Constraint | Mencegah |
 |---|---|
 | `users.email` unique | dua akun dengan email sama |
-| `auth_sessions.refresh_token_hash` unique | hash token ganda |
+| `auth_sessions.refresh_token_hash` unique | placeholder sesi ganda (kolom warisan skema) |
 | `checkins (user_id, checkin_date)` unique | dua check-in di hari yang sama |
 | `feature_windows (user_id, window_start)` unique | window ganda saat retry |
 | `daily_summary (user_id, summary_date)` unique | summary ganda |
@@ -1112,9 +1108,9 @@ Yang terjadi:
 2. Hash password dengan bcrypt (cost default 12).
 3. Simpan user.
 4. Simpan consent awal (bila ada).
-5. Buat access token + refresh token.
-6. Set cookie `ms_at` dan `ms_rt`.
-7. Return profil user + waktu kedaluwarsa token.
+5. Buat JWT sesi dengan `JWT_SESSION_TTL`.
+6. Set cookie `ms_at`.
+7. Return profil user + waktu kedaluwarsa sesi.
 
 **Login**
 
@@ -1125,31 +1121,15 @@ POST /api/v1/auth/login
 
 Password dicocokkan dengan hash. Bila benar, sesi baru dibuat.
 
-**Refresh**
-
-```
-POST /api/v1/auth/refresh
-Cookie: ms_rt=<refresh token>
-```
-
-Refresh token lama dicari berdasarkan hash. Bila valid:
-
-1. Token lama dicabut/diganti.
-2. Token baru dibuat.
-3. Cookie diperbarui.
-
-Ini disebut **rotasi**. Tujuannya: kalau token lama bocor, ia sudah tidak
-berlaku setelah dipakai sekali.
-
 **Logout**
 
 ```
 POST /api/v1/auth/logout
-Cookie: ms_rt=<refresh token>
+Cookie: ms_at=<JWT sesi>
 ```
 
-Sesi dicabut, cookie dihapus. Access token lama akan gagal karena middleware
-memeriksa sesi di database, bukan hanya signature JWT.
+Sesi dicabut berdasarkan `sid` di JWT, lalu cookie dihapus. JWT lama akan
+gagal karena middleware memeriksa sesi di database, bukan hanya signature JWT.
 
 **Consent**
 
@@ -1176,7 +1156,7 @@ PUT /api/v1/consents
 
 #### Sering disalahpahami
 
-> "Access token disimpan di localStorage saja, kan?"
+> "JWT disimpan di localStorage saja, kan?"
 
 Tidak. Token disimpan di cookie `HttpOnly`. Frontend tidak membacanya; browser
 mengirimkannya otomatis. Ini melindungi dari XSS.
@@ -2172,7 +2152,7 @@ Langkah:
    DELETE FROM users WHERE id = $1
    ```
 5. Cascade menghapus seluruh data turunan.
-6. Handler menghapus cookie `ms_at` dan `ms_rt`.
+6. Handler menghapus cookie `ms_at`.
 7. Response:
    ```json
    {
@@ -2184,8 +2164,7 @@ Langkah:
 
 Setelah itu:
 
-- Access token lama → `401` karena sesi ikut terhapus.
-- Refresh token lama → `401`.
+- JWT lama → `401` karena sesi ikut terhapus.
 - Tidak ada akun yang bisa login kembali.
 
 Katalog global tidak dihapus. Data pengguna lain tidak tersentuh.
@@ -2546,7 +2525,7 @@ Yang penting: **komposisinya dijelaskan** lewat `drivers`, bukan disembunyikan.
 - Email & hash password (akun asli).
 - Timezone & display name.
 - Consent per sinyal.
-- Hash refresh token.
+- Placeholder hash sesi (kolom warisan skema, bukan token klien).
 - Check-in: mood, energi, stres, tidur, catatan (bila diisi), tag.
 - Feature window: agregat angka.
 - Daily summary & kondisi.
@@ -2568,7 +2547,7 @@ Yang penting: **komposisinya dijelaskan** lewat `drivers`, bukan disembunyikan.
 - Kamera.
 - Mikrofon.
 - Password mentah.
-- Refresh token mentah.
+- JWT mentah.
 - Teks krisis di `safety_events`.
 
 Catatan check-in **memang disimpan** di `checkins.note` karena pengguna
@@ -2578,7 +2557,7 @@ menuliskannya sendiri. Yang tidak terjadi: catatan itu tidak disalin ke
 ### 10.3 Yang tidak pernah dikirim ke frontend
 
 - `password_hash`.
-- `refresh_token_hash`.
+- `refresh_token_hash` (placeholder internal).
 - `user_id` di response data (kecuali endpoint yang memang perlu, seperti
   profil sendiri).
 - Detail error internal.
@@ -2752,7 +2731,7 @@ newman run collection.json --env-var use_demo=false
 ```
 
 - Melewati demo.
-- Menjalankan register, login, refresh.
+- Menjalankan register, login.
 - Menguji alur akun asli.
 
 **Mengaktifkan aksi berbahaya (opsional)**
@@ -3005,11 +2984,11 @@ Hindari kalimat seperti:
 
 Coba jawab sendiri sebelum melihat jawaban.
 
-### 1. Kenapa access token dan refresh token dipisah?
+### 1. Kenapa hanya satu JWT sesi?
 
-**Jawaban:** Access token pendek mengurangi dampak kebocoran. Refresh token
-panjang menjaga pengguna tetap login, tetapi hanya hash-nya yang disimpan dan
-dirotasi. Kombinasi ini menyeimbangkan keamanan dan kenyamanan.
+**Jawaban:** Satu JWT menyederhanakan frontend: tidak ada refresh token, rotasi,
+atau retry khusus. Umur sesi diatur lewat `JWT_SESSION_TTL` (default 30 hari)
+dan dicabut seketika lewat baris `auth_sessions` saat logout/hapus akun.
 
 ### 2. Kenapa `user_id` tidak boleh diambil dari body?
 
@@ -3122,7 +3101,6 @@ Base URL: `/api/v1`
 | `GET` | `/healthz` | health check + status DB |
 | `POST` | `/auth/register` | registrasi |
 | `POST` | `/auth/login` | login |
-| `POST` | `/auth/refresh` | rotasi refresh token |
 | `POST` | `/auth/logout` | logout |
 | `POST` | `/demo/start` | mulai sesi demo |
 
@@ -3239,11 +3217,11 @@ apa?", kamu bisa mencarinya di sini.
 
 | File | Tanggung jawab |
 |---|---|
-| `auth_handler.go` | register, login, refresh, logout |
+| `auth_handler.go` | register, login, logout |
 | `checkin_handler.go` | buat/isi ulang check-in, riwayat, katalog tag |
 | `coach_handler.go` | insight harian, chat |
 | `consent_handler.go` | daftar & ubah consent |
-| `cookies.go` | set/clear cookie `ms_at` & `ms_rt` |
+| `cookies.go` | set/clear cookie sesi `ms_at` |
 | `demo_handler.go` | mulai sesi demo |
 | `errors.go` | global error handler, parser body ketat, `respondError` |
 | `focus_dna_handler.go` | ambil Focus DNA |
@@ -3287,7 +3265,7 @@ apa?", kamu bisa mencarinya di sini.
 | `privacy_repository.go` | hapus user dalam transaksi |
 | `quest_repository.go` | katalog, log, bandit |
 | `safety_repository.go` | event safety |
-| `session_repository.go` | sesi refresh token |
+| `session_repository.go` | sesi login |
 | `user_repository.go` | user |
 | `window_repository.go` | feature window |
 
@@ -3295,7 +3273,7 @@ apa?", kamu bisa mencarinya di sini.
 
 | File | Tanggung jawab |
 |---|---|
-| `middlewares/auth.go` | validasi access token & sesi |
+| `middlewares/auth.go` | validasi JWT sesi & sesi database |
 | `middlewares/consent.go` | penegakan consent per sinyal |
 | `middlewares/context.go` | helper `user_id` dari Locals |
 | `middlewares/logger.go` | log request |

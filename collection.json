@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "9bc67c02-9b41-49c2-a34c-88e4091715b4",
     "name": "Mindscape API — Techcomfest 2027",
-    "description": "Koleksi Postman untuk **seluruh endpoint Mindscape API**.\nMelengkapi `docs/IMPLEMENTATION.md` dan `docs/user_flow.md`.\n\n### Cara pakai\n\n1. Jalankan backend (default `http://localhost:3000`). Ubah variabel\n   `host` bila port/domain berbeda.\n2. Pilih salah satu jalur:\n   - **Demo (disarankan untuk juri):** jalankan\n     `01 — Demo → Mulai sesi demo`. Data 30 hari sintetis dan semua\n     consent langsung aktif.\n   - **Akun asli:** jalankan `02 — Auth → Register akun`, lalu request\n     lain secara berurutan.\n3. Cookie `ms_at` dan `ms_rt` disimpan otomatis oleh Postman. Tidak\n   perlu menyalin token ke header.\n4. Jalankan folder secara berurutan. Variabel yang diisi otomatis:\n   `user_id`, `window_id`, `quest_log_id`, `quest_log_id_2`,\n   `safety_event_id`, `thread_id`, `activity_session_id`.\n5. Request **Logout**, **Hapus semua data**, dan **uji keyword krisis**\n   nonaktif secara default. Set variabel `allow_logout`,\n   `allow_delete`, atau `allow_crisis_test` menjadi `true` bila ingin\n   mengujinya.\n6. Untuk menguji penolakan consent, jalankan folder\n   `13 — Uji Penolakan Consent`. Folder itu mencabut `checkin_data`,\n   memastikan `403`, lalu memulihkannya sendiri.\n\n### Catatan\n\n- Semua data demo sintetis; bukan validasi klinis.\n- `:id` pada respond quest adalah UUID `quest_log`, bukan `quests.id`.\n- Window dikirim sebagai agregat 5 menit; tidak ada keystroke/URL.\n- `15 — Activity Tracking` memakai consent `tab_activity`. Timer hanya\n  berjalan selama heartbeat terkirim; tidak ada keystroke/URL/situs yang\n  disimpan.\n- Bila backend memakai cookie `Secure` (production/HTTPS), gunakan\n  URL HTTPS agar cookie dikirim.\n- Production same-origin via reverse proxy (disarankan): `COOKIE_SAMESITE=lax`,\n  `COOKIE_SECURE=true`, `CORS_ORIGINS` berisi origin frontend.\n- Production cross-site: `COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`,\n  `COOKIE_DOMAIN=` kosong, `CORS_ORIGINS` eksplisit tanpa wildcard, dan\n  frontend memanggil API dengan `credentials: \"include\"`. Safari/ITP dapat\n  memblokir third-party cookie.\n- Request `POST/PUT/PATCH/DELETE` dengan `Origin`/`Referer` asing ditolak\n  `403 FORBIDDEN`; request Postman/curl tanpa `Origin`/`Referer` tetap lolos.\n- Rate limit: global 120/menit/IP, auth 10/menit/IP, demo 5/menit/IP,\n  coach 12/menit/user.",
+    "description": "Koleksi Postman untuk **seluruh endpoint Mindscape API**.\nMelengkapi `docs/IMPLEMENTATION.md` dan `docs/user_flow.md`.\n\n### Cara pakai\n\n1. Jalankan backend (default `http://localhost:3000`). Ubah variabel\n   `host` bila port/domain berbeda.\n2. Pilih salah satu jalur:\n   - **Demo (disarankan untuk juri):** jalankan\n     `01 — Demo → Mulai sesi demo`. Data 30 hari sintetis dan semua\n     consent langsung aktif.\n   - **Akun asli:** jalankan `02 — Auth → Register akun`, lalu request\n     lain secara berurutan.\n3. Cookie sesi `ms_at` disimpan otomatis oleh Postman. Tidak\n   perlu menyalin token ke header.\n4. Jalankan folder secara berurutan. Variabel yang diisi otomatis:\n   `user_id`, `window_id`, `quest_log_id`, `quest_log_id_2`,\n   `safety_event_id`, `thread_id`, `activity_session_id`.\n5. Request **Logout**, **Hapus semua data**, dan **uji keyword krisis**\n   nonaktif secara default. Set variabel `allow_logout`,\n   `allow_delete`, atau `allow_crisis_test` menjadi `true` bila ingin\n   mengujinya.\n6. Untuk menguji penolakan consent, jalankan folder\n   `13 — Uji Penolakan Consent`. Folder itu mencabut `checkin_data`,\n   memastikan `403`, lalu memulihkannya sendiri.\n\n### Catatan\n\n- Semua data demo sintetis; bukan validasi klinis.\n- `:id` pada respond quest adalah UUID `quest_log`, bukan `quests.id`.\n- Window dikirim sebagai agregat 5 menit; tidak ada keystroke/URL.\n- `15 — Activity Tracking` memakai consent `tab_activity`. Timer hanya\n  berjalan selama heartbeat terkirim; tidak ada keystroke/URL/situs yang\n  disimpan.\n- Bila backend memakai cookie `Secure` (production/HTTPS), gunakan\n  URL HTTPS agar cookie dikirim.\n- Production same-origin via reverse proxy (disarankan): `COOKIE_SAMESITE=lax`,\n  `COOKIE_SECURE=true`, `CORS_ORIGINS` berisi origin frontend.\n- Production cross-site: `COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`,\n  `COOKIE_DOMAIN=` kosong, `CORS_ORIGINS` eksplisit tanpa wildcard, dan\n  frontend memanggil API dengan `credentials: \"include\"`. Safari/ITP dapat\n  memblokir third-party cookie.\n- Request `POST/PUT/PATCH/DELETE` dengan `Origin`/`Referer` asing ditolak\n  `403 FORBIDDEN`; request Postman/curl tanpa `Origin`/`Referer` tetap lolos.\n- Rate limit: global 120/menit/IP, auth 10/menit/IP, demo 5/menit/IP,\n  coach 12/menit/user.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -69,7 +69,7 @@
                 "start"
               ]
             },
-            "description": "Membuat user demo (`is_demo=true`), sesi, check-in, feature window,\nbaseline, ringkasan harian, Focus DNA, forecast, quest log, dan consent\ndalam **satu transaksi**.\n\n- Body opsional; default timezone `Asia/Jakarta`.\n- Response `201` + cookie `ms_at`/`ms_rt`.\n- Data deterministik (seed `2027`), TTL 24 jam, dibersihkan scheduler.\n- Rate limit 5/menit/IP.\n\nSetelah request ini, semua endpoint terproteksi bisa langsung dipakai.",
+            "description": "Membuat user demo (`is_demo=true`), sesi, check-in, feature window,\nbaseline, ringkasan harian, Focus DNA, forecast, quest log, dan consent\ndalam **satu transaksi**.\n\n- Body opsional; default timezone `Asia/Jakarta`.\n- Response `201` + cookie sesi `ms_at`.\n- Data deterministik (seed `2027`), TTL 24 jam, dibersihkan scheduler.\n- Rate limit 5/menit/IP.\n\nSetelah request ini, semua endpoint terproteksi bisa langsung dipakai.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"timezone\": \"{{timezone}}\"\n}",
@@ -139,7 +139,7 @@
     },
     {
       "name": "02 — Auth (akun asli)",
-      "description": "Alternatif jalur demo. Register membuat akun asli dengan data kosong;\nlogin memakai akun yang sudah ada. Cookie access/refresh dikelola otomatis.\n\n**Urutan:** Register → (request lain) → Refresh bila access token habis.\nLogout sengaja diletakkan di folder terakhir agar tidak memutus alur.\n\nFolder ini aktif saat variabel `use_demo=false`. Dengan default\n`use_demo=true`, seluruh folder Auth dilewati agar tidak menimpa sesi demo.",
+      "description": "Alternatif jalur demo. Register membuat akun asli dengan data kosong;\nlogin memakai akun yang sudah ada. Cookie sesi `ms_at` dikelola otomatis.\n\n**Urutan:** Register → (request lain) → Logout bila selesai.\nTidak ada refresh token: JWT sesi berlaku sampai `JWT_SESSION_TTL` habis.\n\nFolder ini aktif saat variabel `use_demo=false`. Dengan default\n`use_demo=true`, seluruh folder Auth dilewati agar tidak menimpa sesi demo.",
       "item": [
         {
           "name": "Register akun",
@@ -256,40 +256,6 @@
                   "    pm.collectionVariables.set(\"timezone\", data.user.timezone);",
                   "  }",
                   "}"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ]
-        },
-        {
-          "name": "Refresh sesi",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/auth/refresh",
-              "host": [
-                "{{host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "refresh"
-              ]
-            },
-            "description": "Memutar refresh token. Cookie `ms_rt` dikirim otomatis; sesi lama\ndicabut dan sesi baru dibuat. Response `200` + cookie baru.\n\nFrontend cukup memanggil ini **sekali** saat menerima `401 TOKEN_EXPIRED`,\nlalu mengulang request yang gagal."
-          },
-          "response": [],
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test(\"Status 200\", function () {",
-                  "  pm.response.to.have.status(200);",
-                  "});"
                 ],
                 "type": "text/javascript"
               }
@@ -2091,7 +2057,7 @@
                 "logout"
               ]
             },
-            "description": "Mencabut sesi refresh dan menghapus cookie. Dinonaktifkan default;\nset `allow_logout=true` untuk menjalankan.\n\nBila dijalankan setelah penghapusan data, cookie sudah tidak ada dan\nrequest tetap aman (idempoten)."
+            "description": "Mencabut sesi JWT dan menghapus cookie. Dinonaktifkan default;\nset `allow_logout=true` untuk menjalankan.\n\nBila dijalankan setelah penghapusan data, cookie sudah tidak ada dan\nrequest tetap aman (idempoten)."
           },
           "response": [],
           "event": [

@@ -38,8 +38,7 @@ func TestPrivacyFlow(t *testing.T) {
 		DBConnMaxLifetimeMin:  5,
 		DBConnMaxIdleTimeMin:  2,
 		JWTAccessSecret:       strings.Repeat("integration-privacy-secret-", 2),
-		JWTAccessTTL:          15 * time.Minute,
-		JWTRefreshTTL:         24 * time.Hour,
+		JWTSessionTTL:         24 * time.Hour,
 		CookieSecure:          false,
 		CookieSameSite:        "lax",
 		BcryptCost:            10,
@@ -98,8 +97,7 @@ func TestPrivacyFlow(t *testing.T) {
 	assertCount(t, db, &coach.SafetyEvent{}, aliceID, 1, "safety event alice sebelum hapus")
 
 	oldAccess := alice.cookies[config.AccessCookieName]
-	oldRefresh := alice.cookies[config.RefreshCookieName]
-	if oldAccess == "" || oldRefresh == "" {
+	if oldAccess == "" {
 		t.Fatal("cookie sesi alice tidak tersedia")
 	}
 
@@ -152,8 +150,8 @@ func TestPrivacyFlow(t *testing.T) {
 	if _, ok := alice.cookies[config.AccessCookieName]; ok {
 		t.Fatal("cookie access harus dihapus")
 	}
-	if _, ok := alice.cookies[config.RefreshCookieName]; ok {
-		t.Fatal("cookie refresh harus dihapus")
+	if len(alice.cookies) != 0 {
+		t.Fatalf("semua cookie sesi harus dihapus, tersisa %v", alice.cookies)
 	}
 
 	// Token lama tidak bisa dipakai lagi karena user + sesi sudah dihapus.
@@ -161,12 +159,6 @@ func TestPrivacyFlow(t *testing.T) {
 	resp, env = alice.do(t, "GET", "/api/v1/me", nil)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("akses token lama setelah hapus = %d body=%s", resp.StatusCode, env.raw)
-	}
-	refresher := newTestClient(app)
-	refresher.cookies[config.RefreshCookieName] = oldRefresh
-	resp, env = refresher.do(t, "POST", "/api/v1/auth/refresh", nil)
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("refresh token lama setelah hapus = %d body=%s", resp.StatusCode, env.raw)
 	}
 
 	// Seluruh baris milik Alice hilang, katalog global tetap ada.

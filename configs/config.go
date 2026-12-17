@@ -14,10 +14,7 @@ import (
 )
 
 // Nama cookie autentikasi yang dipakai handler & middleware.
-const (
-	AccessCookieName  = "ms_at"
-	RefreshCookieName = "ms_rt"
-)
+const AccessCookieName = "ms_at"
 
 // Config menampung seluruh konfigurasi runtime aplikasi.
 type Config struct {
@@ -41,8 +38,8 @@ type Config struct {
 	DBConnMaxIdleTimeMin int
 
 	JWTAccessSecret string
-	JWTAccessTTL    time.Duration
-	JWTRefreshTTL   time.Duration
+	// JWTSessionTTL adalah masa berlaku JWT sekaligus sesi login (tanpa refresh).
+	JWTSessionTTL time.Duration
 
 	CookieDomain   string
 	CookieSecure   bool
@@ -99,8 +96,7 @@ func LoadEnv() error {
 		DBConnMaxIdleTimeMin: getEnvInt("DB_CONN_MAX_IDLE_TIME_MIN", 5),
 
 		JWTAccessSecret: os.Getenv("JWT_SECRET"),
-		JWTAccessTTL:    getEnvDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		JWTRefreshTTL:   getEnvDuration("JWT_REFRESH_TTL", 30*24*time.Hour),
+		JWTSessionTTL:   getEnvDuration("JWT_SESSION_TTL", 30*24*time.Hour),
 
 		CookieDomain:   os.Getenv("COOKIE_DOMAIN"),
 		CookieSecure:   getEnvBool("COOKIE_SECURE", strings.ToLower(getEnvString("APP_ENV", "development")) != "development"),
@@ -152,6 +148,9 @@ func (c *Config) Validate() error {
 	}
 	if len(c.JWTAccessSecret) < 32 {
 		problems = append(problems, "JWT_SECRET wajib diisi minimal 32 karakter")
+	}
+	if c.JWTSessionTTL <= 0 {
+		problems = append(problems, "JWT_SESSION_TTL harus lebih dari 0")
 	}
 	switch c.CookieSameSite {
 	case "lax", "strict", "none":

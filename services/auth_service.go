@@ -15,14 +15,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// TokenPair adalah hasil pembuatan sesi: token akses + refresh baru.
+// TokenPair adalah hasil pembuatan sesi: satu JWT + id sesi database.
 // Token tidak pernah dimasukkan ke body response; handler menaruhnya di cookie httpOnly.
 type TokenPair struct {
-	AccessToken      string
-	RefreshToken     string
-	SessionID        uuid.UUID
-	AccessExpiresAt  time.Time
-	RefreshExpiresAt time.Time
+	AccessToken     string
+	SessionID       uuid.UUID
+	AccessExpiresAt time.Time
 }
 
 // RegisterInput adalah input service untuk pendaftaran akun.
@@ -42,7 +40,7 @@ type LoginInput struct {
 	UserAgent string
 }
 
-// AuthService menangani alur autentikasi: register, login, rotasi refresh, logout.
+// AuthService menangani alur autentikasi: register, login, logout.
 type AuthService struct {
 	db       *gorm.DB
 	cfg      *config.Config
@@ -63,10 +61,6 @@ func NewAuthService(
 
 func errInvalidCredentials() error {
 	return utils.Unauthorized("Email atau password salah")
-}
-
-func errSessionInvalid() error {
-	return utils.Unauthorized("Sesi tidak valid atau sudah berakhir")
 }
 
 // Register membuat user baru, consent awal (opsional), dan sesi login.
@@ -151,66 +145,16 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*users.User, *T
 	return user, pair, nil
 }
 
-// Refresh memutar (rotate) refresh token: sesi lama dicabut, sesi baru dibuat.
-// Token lama tidak bisa dipakai lagi (deteksi replay sederhana).
-func (s *AuthService) Refresh(ctx context.Context, rawRefresh, userAgent string) (*users.User, *TokenPair, error) {
-	if strings.TrimSpace(rawRefresh) == "" {
-		return nil, nil, errSessionInvalid()
-	}
-
-	hash := HashRefreshToken(rawRefresh)
-	session, err := s.sessions.FindByHash(ctx, hash)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil, errSessionInvalid()
-	}
-	if err != nil {
-		return nil, nil, utils.Internal(err)
-	}
-	if sessionRevokedOrExpired(session) {
-		return nil, nil, errSessionInvalid()
-	}
-
-	user, err := s.users.FindByID(ctx, session.UserID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil, errSessionInvalid()
-	}
-	if err != nil {
-		return nil, nil, utils.Internal(err)
-	}
-	if user.IsDemo && user.DemoExpiresAt != nil && user.DemoExpiresAt.Before(time.Now().UTC()) {
-		return nil, nil, errSessionInvalid()
-	}
-
-	next, pair, err := BuildSession(user.ID, userAgent, s.cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := s.sessions.Rotate(ctx, session.ID, next); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, errSessionInvalid()
-		}
-		return nil, nil, utils.Internal(err)
-	}
-	return user, pair, nil
-}
-
-// Logout mencabut sesi aktif berdasarkan refresh token. Idempoten:
-// token kosong/tidak dikenal tetap dianggap berhasil agar klien bisa membersihkan cookie.
-func (s *AuthService) Logout(ctx context.Context, rawRefresh string) error {
-	if strings.TrimSpace(rawRefresh) == "" {
+// Logout mencabut sesi aktif berdasarkan id sesi dari JWT. Idempoten:
+// sesi kosong/tidak dikenal tetap dianggap berhasil agar klien bisa membersihkan cookie.
+func (s *AuthService) Logout(ctx context.Context, sessionID uuid.UUID) error {
+	if sessionID == uuid.Nil {
 		return nil
 	}
-	if err := s.sessions.RevokeByHash(ctx, HashRefreshToken(rawRefresh)); err != nil {
+	if err := s.sessions.Revoke(ctx, sessionID); err != nil {
 		return utils.Internal(err)
 	}
 	return nil
-}
-
-func sessionRevokedOrExpired(session *users.AuthSession) bool {
-	if session.RevokedAt != nil {
-		return true
-	}
-	return !session.ExpiresAt.After(time.Now().UTC())
 }
 
 // isDuplicateKey mendeteksi pelanggaran UNIQUE PostgreSQL (kode 23505).

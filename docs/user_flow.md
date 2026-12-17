@@ -22,7 +22,7 @@
 
 Prinsip yang berlaku di semua alur:
 
-1. **Autentikasi memakai cookie** `ms_at` (access, 15 menit) dan `ms_rt` (refresh, 30 hari, dirotasi).
+1. **Autentikasi memakai satu cookie JWT** `ms_at` dengan masa berlaku `JWT_SESSION_TTL` (default 30 hari). Tidak ada refresh token.
 2. **`user_id` selalu dari sesi**, tidak pernah dari body request.
 3. **Consent ditegakkan di route + service.** Pencabutan consent harus mengubah hasil, bukan hanya menyembunyikan UI.
 4. **Tidak ada data mentah**: isi ketikan, URL, nama situs, kamera, dan mikrofon tidak pernah diterima/diizinkan.
@@ -42,8 +42,7 @@ Prinsip yang berlaku di semua alur:
 | Register | `POST /auth/register` | — (consent awal opsional) |
 | Login | `POST /auth/login` | — |
 | Pulihkan sesi | `GET /me` | access cookie |
-| Refresh sesi | `POST /auth/refresh` | refresh cookie |
-| Logout | `POST /auth/logout` | refresh cookie |
+| Logout | `POST /auth/logout` | access cookie |
 | Consent center | `GET /consents`, `PUT /consents` | access cookie |
 | Check-in hari ini | `GET /activity-tags`, `POST /checkins` | `checkin_data` |
 | Riwayat check-in | `GET /checkins` | `checkin_data` |
@@ -70,7 +69,7 @@ didapat dari `GET /quests/today`, bukan `quests.id` katalog.
 
 ---
 
-## 3. Alur global: sesi, refresh, dan error
+## 3. Alur global: sesi JWT dan error
 
 ### 3.1 Saat aplikasi dibuka
 
@@ -78,33 +77,27 @@ didapat dari `GET /quests/today`, bukan `quests.id` katalog.
 flowchart TD
     A[User membuka aplikasi] --> B[GET /me]
     B -->|200| C[Sesi valid: tampilkan aplikasi]
-    B -->|401 TOKEN_EXPIRED| D[POST /auth/refresh]
-    D -->|200| E[Ulangi GET /me]
-    E --> C
-    D -->|401 UNAUTHORIZED| F[Anggap tamu: landing]
-    B -->|401 UNAUTHORIZED| F
-    C --> G[Tampilkan dashboard / cek safety]
+    B -->|401 TOKEN_EXPIRED| D[Bersihkan state: tampilkan landing]
+    B -->|401 UNAUTHORIZED| D
+    C --> E[Tampilkan dashboard / cek safety]
 ```
 
 Urutan yang disarankan:
 
 1. `GET /api/v1/me`.
-2. Bila `401 TOKEN_EXPIRED`, panggil `POST /api/v1/auth/refresh` **satu kali** (single-flight).
-3. Bila refresh berhasil, ulangi request yang gagal.
-4. Bila refresh gagal, bersihkan state frontend dan tampilkan landing.
-5. Setelah sesi valid, panggil `GET /api/v1/safety/status` agar layar bantuan bisa muncul sebelum fitur lain dipakai.
-6. Muat `GET /api/v1/insights/today` untuk dashboard.
+2. Bila `401 TOKEN_EXPIRED` atau `401 UNAUTHORIZED`, bersihkan state frontend dan tampilkan landing/login. Tidak ada refresh otomatis.
+3. Setelah sesi valid, panggil `GET /api/v1/safety/status` agar layar bantuan bisa muncul sebelum fitur lain dipakai.
+4. Muat `GET /api/v1/insights/today` untuk dashboard.
 
 ### 3.2 Aturan cookie dan token
 
 | Item | Nilai |
 |---|---|
-| Access cookie | `ms_at`, `HttpOnly`, path `/`, default 15 menit |
-| Refresh cookie | `ms_rt`, `HttpOnly`, path `/api/v1/auth`, default 30 hari |
+| Cookie sesi | `ms_at`, `HttpOnly`, path `/`, masa berlaku `JWT_SESSION_TTL` (default 30 hari) |
+| Perpanjangan | Tidak ada refresh token; setelah kedaluwarsa user login ulang |
 | Atribut deployment | `COOKIE_SAMESITE` (`lax`/`strict`/`none`) dan `COOKIE_SECURE`; `SameSite=None` wajib `Secure`, production wajib `Secure` |
-| Rotasi | Setiap refresh, sesi lama dicabut dan sesi baru dibuat |
-| Logout | Mencabut sesi refresh + menghapus cookie |
-| Demo | Sesi demo memakai cookie yang sama; akun kedaluwarsa 24 jam |
+| Logout | Mencabut sesi database (berdasarkan `sid` JWT) + menghapus cookie |
+| Demo | Sesi demo memakai cookie yang sama; berlaku maksimal `DEMO_TTL` |
 | CSRF | `SameSite=Lax` (same-site/reverse proxy) atau `SameSite=None; Secure` (cross-site) + `OriginCheck` pada `POST/PUT/PATCH/DELETE` |
 
 Token **tidak pernah** dikirim di body response.
@@ -166,7 +159,7 @@ sequenceDiagram
     API->>DB: BEGIN
     API->>DB: Buat user demo + sesi + seeder 30 hari
     API->>DB: COMMIT
-    API-->>FE: 201 + Set-Cookie ms_at/ms_rt + statistik demo
+    API-->>FE: 201 + Set-Cookie ms_at + statistik demo
     FE->>API: GET /api/v1/safety/status
     API-->>FE: 200 (bantuan selalu tersedia)
     FE->>API: GET /api/v1/insights/today
@@ -216,7 +209,7 @@ Content-Type: application/json
 
 Hasil:
 
-- `201 Created`, cookie `ms_at`/`ms_rt` langsung aktif.
+- `201 Created`, cookie `ms_at` langsung aktif.
 - Email duplikat → `409 EMAIL_TAKEN`.
 - Password 8–72 byte, email valid, display name 1–100 karakter, timezone valid.
 - Consent awal opsional; sinyal yang tidak dikirim dianggap belum diberikan.
@@ -233,7 +226,7 @@ Content-Type: application/json
 
 - `200 OK` + cookie baru.
 - Kredensial salah selalu `401 UNAUTHORIZED` dengan pesan generik.
-- Login membuat sesi baru; sesi lama tidak otomatis dicabut kecuali logout/refresh.
+- Login membuat sesi baru; sesi lama tidak otomatis dicabut kecuali logout.
 
 ### 4.4 Setelah masuk: checklist pertama
 
@@ -499,7 +492,7 @@ Aturan:
 | Consent wajib dicabut | `403 CONSENT_REQUIRED` + `details.signal` | Hentikan pengiriman, beri tahu user |
 | Field mentah terkirim | `400 VALIDATION_ERROR` | Perbaiki payload; jangan retry |
 | Window sudah ada | `200` | Lanjut; tidak perlu retry |
-| Access token kedaluwarsa | `401 TOKEN_EXPIRED` | Refresh lalu kirim ulang window yang sama |
+| JWT sesi kedaluwarsa | `401 TOKEN_EXPIRED` | Berhenti, minta user login ulang lalu kirim ulang window |
 | Sesi dicabut/logout | `401 UNAUTHORIZED` | Hentikan, minta login |
 | Server error | `500` | Retry dengan backoff dan `window_start` yang sama |
 
@@ -1232,7 +1225,7 @@ sequenceDiagram
     DB-->>API: Cascade seluruh tabel turunan
     API->>DB: COMMIT
     API-->>FE: 200 + deleted/deleted_at
-    API-->>FE: Set-Cookie kedaluwarsa ms_at/ms_rt
+    API-->>FE: Set-Cookie kedaluwarsa ms_at
     FE->>FE: Hapus state lokal + arahkan ke landing
 ```
 
@@ -1242,7 +1235,7 @@ Aturan:
 - Body kosong, nilai salah, atau field asing (`user_id`) → `400`, tidak ada yang terhapus.
 - Penghapusan berjalan dalam **satu transaksi**; gagal di tengah = tidak ada yang terhapus.
 - Cascade menghapus sesi, consent, check-in, window, ringkasan ML, Focus DNA, forecast, quest, coach, safety, dan data turunan lain.
-- Setelah sukses, access/refresh token lama tidak valid.
+- Setelah sukses, JWT lama tidak valid.
 - Katalog global (`activity_tags`, `quests`, `condition_labels`) tidak dihapus.
 - Data user lain tidak tersentuh.
 
@@ -1253,7 +1246,7 @@ Frontend harus:
 1. menganggap user logout;
 2. membersihkan cache/state;
 3. mengarahkan ke landing;
-4. tidak mencoba refresh token lama.
+4. tidak mencoba memakai JWT lama.
 
 ---
 
@@ -1421,7 +1414,7 @@ dengan `details.signal`.
 6. **Quest**: maksimal 3/hari; `done` terminal (`selesai` ulang → `409 QUEST_COMPLETED`, state tetap `done`); status non-terminal yang sama tidak menambah pull.
 7. **Safety**: aktif sampai di-acknowledge; `mood_streak` didedupe per hari referensi.
 8. **Timezone**: tanggal lokal user menentukan “hari ini”, `checkin_date`, `issued_date`, periode weekly, dan target forecast.
-9. **Access token expired**: refresh sekali, retry; jangan loop refresh.
+9. **JWT kedaluwarsa**: bersihkan state frontend dan arahkan user ke login. Tidak ada refresh otomatis.
 10. **Demo expired**: `401`; mulai demo baru. Scheduler menghapus data lama.
 11. **Consent berubah**: dashboard/Focus DNA/forecast/weekly menghitung ulang pada request berikutnya.
 12. **Data user lain**: selalu `404` untuk resource user-scoped (thread coach, safety event, quest log).
@@ -1462,7 +1455,6 @@ dengan `details.signal`.
 | `GET` | `/healthz` |
 | `POST` | `/api/v1/auth/register` |
 | `POST` | `/api/v1/auth/login` |
-| `POST` | `/api/v1/auth/refresh` |
 | `POST` | `/api/v1/auth/logout` |
 | `POST` | `/api/v1/demo/start` |
 
