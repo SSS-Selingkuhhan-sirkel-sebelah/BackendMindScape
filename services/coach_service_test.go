@@ -116,10 +116,16 @@ func TestParseCoachChatValidatesOutput(t *testing.T) {
 }
 
 func TestBuildCoachFallbacks(t *testing.T) {
+	active := 42.0
+	target := 120
+	progress := 35.0
 	summary := CoachInputSummary{
-		BaselineReady: false,
-		DataDays:      3,
-		Conditions:    []string{},
+		BaselineReady:   false,
+		DataDays:        3,
+		Conditions:      []string{},
+		ActiveMinutes:   &active,
+		TargetMinutes:   &target,
+		ProgressPercent: &progress,
 	}
 	result := &TodayResult{
 		Date:       time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
@@ -127,20 +133,36 @@ func TestBuildCoachFallbacks(t *testing.T) {
 		Summary:    &ml.DailySummary{BaselineReady: false, DataDays: 3},
 	}
 
+	// Baseline belum siap TAPI ada data: harus jawab data yang ada, bukan cuma "belajar baseline".
 	insight := buildCoachInsightFallback(result, summary)
-	if !strings.Contains(strings.ToLower(insight.Insight), "belajar baseline") {
-		t.Fatalf("fallback learning tidak menyebut baseline: %s", insight.Insight)
+	if !strings.Contains(strings.ToLower(insight.Insight), "waktu aktif") {
+		t.Fatalf("fallback harus menampilkan data aktif saat baseline belum siap: %s", insight.Insight)
 	}
 	if len(insight.Saran) == 0 || len(insight.Alasan) == 0 {
 		t.Fatalf("fallback harus punya saran dan alasan: %+v", insight)
 	}
 
 	reply, saran := buildCoachChatFallback(result, summary)
-	if !strings.Contains(strings.ToLower(reply), "belajar baseline") {
-		t.Fatalf("chat fallback learning salah: %s", reply)
+	lowerReply := strings.ToLower(reply)
+	if !strings.Contains(lowerReply, "waktu aktif") || !strings.Contains(lowerReply, "42") {
+		t.Fatalf("chat fallback harus menyebut waktu aktif yang tersedia: %s", reply)
+	}
+	if !strings.Contains(lowerReply, "baseline") {
+		t.Fatalf("chat fallback boleh sebut baseline singkat sebagai konteks: %s", reply)
 	}
 	if len(saran) == 0 {
 		t.Fatal("chat fallback harus punya saran")
+	}
+
+	// Baseline belum siap dan tidak ada data sama sekali: baru jelaskan dengan jujur.
+	noDataSummary := CoachInputSummary{BaselineReady: false, DataDays: 1}
+	noDataInsight := buildCoachInsightFallback(result, noDataSummary)
+	if !strings.Contains(strings.ToLower(noDataInsight.Insight), "belajar baseline") {
+		t.Fatalf("fallback tanpa data harus tetap menjelaskan baseline: %s", noDataInsight.Insight)
+	}
+	noDataReply, _ := buildCoachChatFallback(result, noDataSummary)
+	if !strings.Contains(strings.ToLower(noDataReply), "belajar baseline") {
+		t.Fatalf("chat fallback tanpa data harus tetap menjelaskan baseline: %s", noDataReply)
 	}
 
 	// Tanpa ringkasan sama sekali: jangan mengarang angka.
@@ -150,7 +172,7 @@ func TestBuildCoachFallbacks(t *testing.T) {
 	}
 
 	// Kondisi stres tinggi memilih saran yang relevan.
-	stressSuggestions := coachFallbackSuggestions([]string{"stres_tinggi"}, true)
+	stressSuggestions := coachFallbackSuggestions(CoachInputSummary{Conditions: []string{"stres_tinggi"}}, true)
 	if len(stressSuggestions) == 0 || !strings.Contains(strings.ToLower(stressSuggestions[0]), "jeda") {
 		t.Fatalf("saran stres tinggi salah: %v", stressSuggestions)
 	}

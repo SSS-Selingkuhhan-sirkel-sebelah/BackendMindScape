@@ -112,6 +112,7 @@ var coachStandaloneAppInfoPatterns = []string{
 	"kegunaan mindscape", "tujuan mindscape", "fungsi mindscape", "fitur mindscape",
 	"cara kerja mindscape", "cara pakai mindscape", "cara menggunakan mindscape",
 	"privasi mindscape",
+	"apa yang bisa kamu jawab", "kamu bisa jawab apa saja", "konsultan mindscape", "kamu konsultan",
 	"apa itu focus dna", "focus dna itu apa", "cara kerja focus dna", "fungsi focus dna",
 	"apa itu jam emas", "jam emas itu apa", "apa itu jam lesu", "jam lesu itu apa",
 	"apa itu recharge quest", "recharge quest itu apa", "fungsi recharge quest",
@@ -119,6 +120,12 @@ var coachStandaloneAppInfoPatterns = []string{
 	"apa itu baseline", "baseline itu apa", "cara kerja baseline", "apa maksud sigma",
 	"bagaimana skor stres dihitung", "bagaimana skor fokus dihitung",
 	"bagaimana waktu aktif dihitung", "cara kerja prakiraan burnout", "cara kerja forecast",
+	"apa itu safety", "apa itu kanal bantuan", "cara kerja safety", "apa itu insight harian",
+	"apa itu laporan mingguan", "cara kerja laporan mingguan", "apa itu check in", "cara check in",
+	"data apa saja yang ada", "data apa saja di aplikasi ini", "apa saja data di mindscape",
+	"bisa tanya apa saja", "bisa jawab apa saja", "kamu bisa jawab apa", "kamu konsultan apa",
+	"kenapa data kosong", "kenapa dataku kosong", "data belum ada", "data tidak muncul", "dataku tidak muncul",
+	"kenapa tidak ada data", "kenapa skor kosong", "kenapa skor tidak muncul", "belum ada ringkasan",
 }
 
 // coachPersonalMetricGuards mencegah pertanyaan data pribadi (mis. "bagaimana
@@ -226,7 +233,6 @@ var coachInScopeExactWords = map[string]bool{
 	"hidrasi": true, "dehidrasi": true, "sarapan": true, "nutrisi": true, "kafein": true,
 	"meriang": true, "demam": true, "pilek": true, "flu": true, "batuk": true, "sakit": true,
 	"mual": true, "muntah": true, "diare": true, "maag": true, "migrain": true, "vertigo": true,
-	"makan": true, "minum": true, "bangun": true,
 }
 
 var coachInScopeTokenPrefixes = []string{
@@ -237,7 +243,7 @@ var coachInScopeTokenPrefixes = []string{
 	"pikiran", "kepikiran", "perasaan", "merasa", "hidup", "kebiasaan",
 	"aktivitas", "ringkasan", "baseline", "quest", "forecast",
 	"sakit", "pusing", "demam", "pilek", "batuk", "nyeri", "pegal", "pegel",
-	"makan", "minum", "bangun", "motiv", "semangat", "konsul", "keluh",
+	"motiv", "semangat", "konsul", "keluh",
 }
 
 var coachInScopePhrases = []string{
@@ -684,11 +690,11 @@ func buildCoachAppInfoResponse(message string) (string, []string) {
 				"Tanyakan 'Apa quest hari ini?' untuk mengecek daftar quest aktifmu.",
 				"Tandai quest selesai atau lewati agar rekomendasi berikutnya makin pas.",
 			}
-	case containsAnyCoachPhrase(normalized, []string{"baseline", "sigma", "skor stres dihitung", "skor fokus dihitung", "cara baca skor", "arti skor"}):
-		return "Mindscape menghitung skor stres dan fokus (0–100) dengan membandingkan sinyal agregat hari ini (ritme ketik, pindah tab, idle, mood, dan tidur sesuai consent) terhadap baseline pribadimu (EWMA minimal 7 hari data). Nilai sigma (σ) menunjukkan seberapa jauh hari ini menyimpang dari kebiasaanmu sendiri, bukan alat diagnosis klinis.",
+	case containsAnyCoachPhrase(normalized, []string{"baseline", "sigma", "skor stres dihitung", "skor fokus dihitung", "cara baca skor", "arti skor", "kenapa baseline", "baseline belum siap"}):
+		return "Mindscape menghitung skor stres dan fokus (0–100) dengan membandingkan sinyal agregat hari ini (ritme ketik, pindah tab, idle, mood, dan tidur sesuai consent) terhadap baseline pribadimu (EWMA minimal 7 hari data). Nilai sigma (σ) menunjukkan seberapa jauh hari ini menyimpang dari kebiasaanmu sendiri, bukan alat diagnosis klinis. Kalau baseline belum siap (<7 hari), kamu tetap bisa melihat data yang sudah ada (waktu aktif, mood, tidur, skor harian); yang belum aktif hanya perbandingan anomali terhadap kebiasaanmu.",
 			[]string{
-				"Tanyakan 'Berapa skor stres dan fokus saya hari ini?' untuk melihat angkanya.",
-				"Isi check-in rutin minimal 7 hari agar baseline pribadimu terbentuk.",
+				"Tanyakan 'Berapa waktu aktif/skor saya hari ini?' untuk lihat data yang sudah ada.",
+				"Isi check-in rutin dan pakai Focus Room agar baseline cepat terbentuk.",
 			}
 	case containsAnyCoachPhrase(normalized, []string{"focus room", "waktu aktif dihitung", "pelacakan waktu", "tracking waktu"}):
 		return "Pelacakan Waktu Aktif & Focus Room di Mindscape hanya mencatat durasi aktif saat tab terlihat (lewat heartbeat yang dibatasi timeout), waktu fokus nyata, dan jumlah pindah tab. Mindscape tidak pernah merekam isi ketikan (keystroke), URL yang dibuka, atau konten pribadimu, serta bukan alat diagnosis.",
@@ -731,6 +737,30 @@ func buildCoachAppInfoResponse(message string) (string, []string) {
 				"Tanyakan 'Ringkasan dataku hari ini bagaimana?' untuk mulai dari data yang ada.",
 				"Atur consent dulu bila ingin Mindscape membaca sinyal tertentu.",
 			}
+	case containsAnyCoachPhrase(normalized, []string{"safety", "kanal bantuan", "bantuan darurat", "krisis"}):
+		return "Fitur Safety/Kanal Bantuan di Mindscape adalah jalur dukungan aman saat kamu butuh bantuan. Jika terdeteksi sinyal krisis, Mindscape akan memprioritaskan tampilan kanal bantuan dan membatasi respons AI agar tetap aman. Ini bukan layanan darurat; jika ada bahaya langsung segera hubungi layanan darurat setempat atau orang tepercaya.",
+			[]string{
+				"Buka menu Safety/Kanal Bantuan di aplikasi bila kamu butuh dukungan sekarang.",
+				"Kamu juga bisa cerita kondisi mental/fisikmu untuk dapat langkah aman yang praktis.",
+			}
+	case containsAnyCoachPhrase(normalized, []string{
+		"kenapa data kosong", "kenapa dataku kosong", "data belum ada", "data tidak muncul", "dataku tidak muncul",
+		"kenapa tidak ada data", "kenapa skor kosong", "kenapa skor tidak muncul", "belum ada ringkasan",
+	}):
+		return "Data Mindscape muncul kalau sinyalnya sudah tercatat dan diizinkan consent-nya. Untuk ringkasan/skor harian, isi check-in (mood/tidur). Untuk waktu aktif/pindah tab/fokus nyata, jalankan Focus Room atau pelacakan waktu aktif agar heartbeat terkirim. Untuk Focus DNA perlu beberapa hari data Focus Room, dan untuk tren/rekor/baseline perlu riwayat beberapa hari. Aku hanya menampilkan data yang benar-benar ada, jadi tidak akan mengarang angka.",
+			[]string{
+				"Cek Consent/Pusat Privasi lalu aktifkan sinyal yang ingin kamu pakai.",
+				"Tanyakan 'Berapa waktu aktifku sekarang?' setelah kamu mulai sesi fokus.",
+			}
+	case containsAnyCoachPhrase(normalized, []string{
+		"data apa saja", "data apa saja di aplikasi ini", "data apa saja di mindscape", "apa saja data di mindscape",
+		"bisa tanya apa saja", "bisa jawab apa saja", "kamu bisa jawab apa", "kamu konsultan apa",
+	}):
+		return "Aku bisa menjawab dua hal utama: (1) konsultasi aplikasi Mindscape—fitur, cara kerja, privasi/consent, dan cara baca data; (2) konsultasi data pribadimu yang sudah ada di aplikasi—waktu aktif/fokus, sesi & pindah tab, skor stres/fokus, tidur, mood, jam produktif/rawan, jam emas/lesu Focus DNA, prakiraan burnout 7 hari, quest, ringkasan harian, tren mingguan, serta rekor tertinggi/terendah/kemarin (sesuai data yang tersedia). Aku juga bisa memberi saran praktis aman untuk kesehatan mental dan kesehatan tubuh/fisik harian. Aku tidak mendiagnosis dan tidak mengarang data.",
+			[]string{
+				"Contoh: 'Berapa waktu aktifku sekarang?' atau 'Data tertinggiku kapan?'.",
+				"Contoh: 'Jelaskan Focus DNA' atau 'Aku susah tidur, apa yang bisa kulakukan?'.",
+			}
 	default:
 		return buildCoachScopeResponse(coachIntentAppInfo)
 	}
@@ -742,22 +772,22 @@ func buildCoachAppInfoResponse(message string) (string, []string) {
 // menandai pesan off_topic.
 func buildCoachScopeResponse(intent coachIntent) (string, []string) {
 	if intent == coachIntentAppInfo {
-		return "Mindscape adalah aplikasi pendamping refleksi kesejahteraan untuk pelajar, mahasiswa, dan pekerja muda. Aku, Mindscape Coach, membantu membaca ringkasan data agregatmu (check-in, statistik Focus Room/waktu aktif) agar kamu paham pola stres, fokus, tidur, dan suasana hati. Fitur utamanya: ringkasan harian & tren, Focus DNA (jam emas/lesu), prakiraan risiko burnout 7 hari, Recharge Quest, laporan refleksi mingguan, dan kanal safety. Mindscape bukan alat diagnosis, nasihat medis, atau layanan darurat; consent dan penghapusan data ada di Pusat Privasi.",
+		return "Aku Mindscape Coach, konsultan di dalam aplikasi Mindscape. Aku bisa bantu menjelaskan fitur/cara pakai Mindscape (check-in, Focus Room, Focus DNA/jam emas, forecast burnout 7 hari, Recharge Quest, laporan mingguan, consent/privasi, safety) dan juga menjawab pertanyaan dari data yang sudah kamu miliki (mis. waktu aktif, skor stres/fokus, tidur, mood, quest, jam produktif, riwayat tertinggi/terendah). Selain itu aku bisa kasih saran praktis aman untuk kesehatan mental dan kesehatan tubuh harian (stres, cemas, fokus, tidur, lelah, kebiasaan sehat). Mindscape bukan alat diagnosis medis atau layanan darurat.",
 			[]string{
-				"Tanyakan cara membaca skor stres/fokus, jam emas, forecast, atau data Mindscape-mu.",
-				"Ceritakan keluhan kesehatan mental/fisikmu agar aku beri langkah aman yang praktis.",
+				"Contoh: 'Berapa waktu aktifku hari ini?' atau 'Jelaskan jam emasku'.",
+				"Contoh: 'Aku capek dan susah fokus, sebaiknya gimana?'",
 			}
 	}
 	if intent == coachIntentNonsense {
-		return "Pesanmu belum terlalu jelas. Aku Mindscape Coach—bisa bantu seputar aplikasi Mindscape (fitur, privasi, cara baca data) dan konsultasi singkat kesehatan mental dan kesehatan tubuh (stres, cemas, fokus, tidur, lelah, pola hidup sehat). Tulis pertanyaan atau keluhanmu dengan singkat ya.",
+		return "Pesanmu belum terlalu jelas. Aku Mindscape Coach—konsultan aplikasi Mindscape sekaligus pendamping kesehatan mental dan kesehatan tubuh harian. Tulis pertanyaan atau keluhanmu dengan singkat ya, dan aku akan jawab pakai data yang tersedia bila relevan.",
 			[]string{
-				"Contoh: 'Aku susah bangun pagi, harus gimana?' atau 'Aku capek tapi perlu olahraga ringan'.",
-				"Contoh: 'Jelaskan jam emas saya' atau 'Data tertinggiku di hari apa?'.",
+				"Contoh: 'Berapa lama waktu aktifku sekarang?' atau 'Ringkasan dataku hari ini'.",
+				"Contoh: 'Aku susah bangun pagi, harus gimana?' atau 'Cara pakai Focus Room'.",
 			}
 	}
-	return "Maaf, itu di luar cakupan Mindscape Coach. Aku fokus membantu seputar aplikasi Mindscape dan konsultasi kesehatan mental (stres, fokus, suasana hati) serta kesehatan tubuh/fisik (tidur, kelelahan, kebiasaan sehat, olahraga ringan). Coba kirim pertanyaan terkait itu ya.",
+	return "Maaf, itu di luar cakupan Mindscape Coach. Aku fokus sebagai konsultan Mindscape (fitur, cara kerja, privasi, dan data kamu di aplikasi) serta konsultan kesehatan mental dan kesehatan tubuh/fisik harian (stres, cemas, fokus, suasana hati, tidur, lelah, kebiasaan sehat, olahraga ringan). Coba kirim pertanyaan terkait itu ya.",
 		[]string{
-			"Ceritakan keluhan kesehatan mental atau kesehatan tubuhmu hari ini.",
-			"Tanyakan fitur/data Mindscape-mu, seperti skor stres, waktu aktif, atau jam emas.",
+			"Tanyakan data/fitur Mindscape-mu (waktu aktif, skor stres, jam emas, forecast, quest).",
+			"Ceritakan keluhan mental/fisikmu agar aku beri langkah aman yang praktis.",
 		}
 }

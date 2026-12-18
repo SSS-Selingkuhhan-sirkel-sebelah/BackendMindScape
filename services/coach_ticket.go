@@ -434,7 +434,9 @@ func coachDataKeysForTicket(domains []string, needsData bool) []string {
 		if !needsData {
 			return nil
 		}
-		domains = []string{coachDomainFocus, coachDomainCheckin, coachDomainHistory}
+		// Pertanyaan data umum ("ringkasan dataku", "kondisiku", "data apa yang ada")
+		// boleh membaca ringkasan inti + data aktivitas/quest yang sudah tersedia.
+		domains = []string{coachDomainFocus, coachDomainCheckin, coachDomainActivity, coachDomainQuest, coachDomainHistory}
 	}
 	return coachDataKeysForDomains(domains)
 }

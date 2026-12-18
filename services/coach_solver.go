@@ -316,8 +316,84 @@ func buildCoachDirectDataAnswer(message string, ticket coachTicket, summary Coac
 		}, true
 	}
 
-	// 7. Ringkasan umum / skor stres & fokus hari ini.
-	parts := make([]string, 0, 4)
+	// 7. Status baseline (pertanyaan konsultan data).
+	if containsAnyCoachPhrase(normalized, []string{"baseline", "anomali", "sigma"}) &&
+		containsAnyCoachPhrase(normalized, []string{"sudah siap", "belum siap", "berapa hari", "berapa lama lagi", "kapan siap", "status baseline", "sudah kebentuk", "kebentuk belum", "kenapa belum", "masih belajar"}) {
+		if summary.BaselineReady {
+			reply := fmt.Sprintf("Baseline pribadimu sudah siap (%d hari data). Aku sudah bisa membandingkan pola hari ini dengan kebiasaanmu.", summary.DataDays)
+			if summary.Deviation != "" {
+				reply += " Status deviasi hari ini: " + summary.Deviation + "."
+			}
+			return reply, []string{
+				"Tanyakan 'Ringkasan dataku hari ini bagaimana?' untuk lihat detail angkanya.",
+				"Pertahankan check-in dan Focus Room rutin agar baseline makin akurat.",
+			}, true
+		}
+		remaining := 7 - summary.DataDays
+		if remaining < 1 {
+			remaining = 1
+		}
+		reply := fmt.Sprintf("Baseline pribadimu belum siap: baru %d dari 7 hari data (kurang sekitar %d hari). Tapi data yang sudah ada tetap bisa aku bacakan sekarang.", summary.DataDays, remaining)
+		return reply, []string{
+			"Tanyakan 'Berapa waktu aktifku sekarang?' atau 'Ringkasan dataku hari ini'.",
+			"Isi check-in dan jalankan Focus Room tiap hari agar baseline cepat terbentuk.",
+		}, true
+	}
+
+	// 7b. Pertanyaan "kenapa skor/fokus/stres begini?" (konsultan data, aman/associative).
+	if containsAnyCoachPhrase(normalized, []string{"kenapa", "mengapa", "kok", "penyebab", "karena apa"}) &&
+		(summary.StressScore != nil || summary.FocusScore != nil || len(summary.TopFactors) > 0 || summary.Deviation != "") {
+		parts := make([]string, 0, 4)
+		if summary.StressScore != nil {
+			item := fmt.Sprintf("skor stres %s/100", formatMetric(*summary.StressScore))
+			if summary.BaselineReady && summary.Deviation != "" {
+				item += " (" + summary.Deviation + " dari baseline pribadimu)"
+			}
+			parts = append(parts, item)
+		}
+		if summary.FocusScore != nil {
+			parts = append(parts, fmt.Sprintf("skor fokus %s/100", formatMetric(*summary.FocusScore)))
+		}
+		if summary.SleepHours != nil {
+			parts = append(parts, fmt.Sprintf("tidur %s jam", formatMetric(*summary.SleepHours)))
+		}
+		if summary.ActiveMinutes != nil && *summary.ActiveMinutes > 0 {
+			parts = append(parts, fmt.Sprintf("waktu aktif %s menit", formatMetric(*summary.ActiveMinutes)))
+		}
+		reply := "Aku tidak bisa memastikan sebab pastinya, tapi dari data yang ada hari ini "
+		if len(parts) > 0 {
+			reply += "terlihat " + strings.Join(parts, ", ") + "."
+		} else {
+			reply += "aku belum melihat pola yang cukup lengkap."
+		}
+		if len(summary.TopFactors) > 0 {
+			reply += " Faktor yang paling terlihat bersamaan: " + strings.Join(summary.TopFactors, ", ") + "."
+		}
+		if !summary.BaselineReady {
+			reply += fmt.Sprintf(" Baseline masih dipelajari (%d/7 hari), jadi ini belum perbandingan anomali penuh.", summary.DataDays)
+		}
+		return reply, []string{
+			"Coba cek kebiasaan yang berubah hari ini (tidur, jeda, distraksi) lalu bandingkan besok.",
+			"Isi check-in dan jalankan Focus Room rutin agar pola penyebabnya makin jelas.",
+		}, true
+	}
+
+	// 7c. Minta saran/rekomendasi berdasarkan data yang ada.
+	if (containsAnyCoachPhrase(normalized, coachRecommendationTerms) || containsAnyCoachPhrase(normalized, []string{"apa yang harus aku lakukan", "apa yang harus saya lakukan", "gimana kondisi saya", "bagaimana kondisi saya", "kondisiku gimana", "harus gimana hari ini"})) &&
+		(summary.StressScore != nil || summary.FocusScore != nil || summary.SleepHours != nil || (summary.ActiveMinutes != nil && *summary.ActiveMinutes > 0) || summary.MoodAvg != nil || len(summary.Conditions) > 0) {
+		reply, saran := buildCoachDataDrivenAdvice(summary)
+		return reply, saran, true
+	}
+
+	// 8. Ringkasan umum / skor stres & fokus hari ini (konsultan data).
+	parts := make([]string, 0, 6)
+	if summary.ActiveMinutes != nil && *summary.ActiveMinutes > 0 {
+		item := fmt.Sprintf("waktu aktif %s menit", formatMetric(*summary.ActiveMinutes))
+		if summary.TargetMinutes != nil && *summary.TargetMinutes > 0 {
+			item += fmt.Sprintf(" (target %d menit)", *summary.TargetMinutes)
+		}
+		parts = append(parts, item)
+	}
 	if summary.FocusScore != nil {
 		parts = append(parts, fmt.Sprintf("skor fokus %s/100", formatMetric(*summary.FocusScore)))
 	}
@@ -334,12 +410,35 @@ func buildCoachDirectDataAnswer(message string, ticket coachTicket, summary Coac
 	if summary.MoodAvg != nil {
 		parts = append(parts, fmt.Sprintf("mood %s/5", formatMetric(*summary.MoodAvg)))
 	}
+	if summary.QuestsTotal != nil && *summary.QuestsTotal > 0 {
+		done := 0
+		if summary.QuestsDone != nil {
+			done = *summary.QuestsDone
+		}
+		parts = append(parts, fmt.Sprintf("quest %d/%d selesai", done, *summary.QuestsTotal))
+	}
 	if len(parts) > 0 {
 		reply := "Ringkasan datamu hari ini (" + summary.Date + "): " + strings.Join(parts, ", ") + "."
 		if !summary.BaselineReady {
-			reply += fmt.Sprintf(" Baseline pribadimu masih dipelajari (%d dari 7 hari data).", summary.DataDays)
+			reply += fmt.Sprintf(" Baseline pribadimu masih dipelajari (%d dari 7 hari data), jadi perbandingan anomali belum dipakai.", summary.DataDays)
 		}
-		return reply, coachFallbackSuggestions(summary.Conditions, summary.BaselineReady)[:2], true
+		return reply, coachFallbackSuggestions(summary, summary.BaselineReady)[:2], true
+	}
+
+	// Ada data aktivitas tapi nil/0 menit (tercatat tapi belum ada durasi) atau tidak ada data sama sekali.
+	if summary.ActiveMinutes != nil || (summary.SessionsToday != nil && *summary.SessionsToday > 0) {
+		activeMinutes := 0.0
+		if summary.ActiveMinutes != nil {
+			activeMinutes = *summary.ActiveMinutes
+		}
+		reply := fmt.Sprintf("Hari ini waktu aktifmu tercatat %s menit.", formatMetric(activeMinutes))
+		if summary.SessionsToday != nil && *summary.SessionsToday > 0 {
+			reply += fmt.Sprintf(" Ada %d sesi aktivitas.", *summary.SessionsToday)
+		}
+		if !summary.BaselineReady {
+			reply += fmt.Sprintf(" Baseline masih dipelajari (%d/7 hari data).", summary.DataDays)
+		}
+		return reply, coachFallbackSuggestions(summary, summary.BaselineReady)[:2], true
 	}
 
 	return "", nil, false
@@ -541,6 +640,88 @@ func buildCoachHistoryAnswer(normalized string, summary CoachInputSummary) (stri
 	return "", nil, false
 }
 
+func buildCoachDataDrivenAdvice(summary CoachInputSummary) (string, []string) {
+	parts := make([]string, 0, 4)
+	if summary.StressScore != nil {
+		parts = append(parts, fmt.Sprintf("stres %s/100", formatMetric(*summary.StressScore)))
+	}
+	if summary.FocusScore != nil {
+		parts = append(parts, fmt.Sprintf("fokus %s/100", formatMetric(*summary.FocusScore)))
+	}
+	if summary.SleepHours != nil {
+		parts = append(parts, fmt.Sprintf("tidur %s jam", formatMetric(*summary.SleepHours)))
+	}
+	if summary.ActiveMinutes != nil && *summary.ActiveMinutes > 0 {
+		parts = append(parts, fmt.Sprintf("waktu aktif %s menit", formatMetric(*summary.ActiveMinutes)))
+	}
+	if summary.MoodAvg != nil {
+		parts = append(parts, fmt.Sprintf("mood %s/5", formatMetric(*summary.MoodAvg)))
+	}
+
+	advice := make([]string, 0, 3)
+	switch {
+	case summary.SleepHours != nil && *summary.SleepHours < 6:
+		advice = append(advice, "Prioritaskan tidur 30-60 menit lebih awal malam ini karena tidurmu masih kurang.")
+	case summary.StressScore != nil && *summary.StressScore >= 70:
+		advice = append(advice, "Ambil jeda napas lambat 2-5 menit dan kecilkan beban jadi 1 tugas paling penting dulu.")
+	case summary.FocusScore != nil && *summary.FocusScore > 0 && *summary.FocusScore < 50:
+		advice = append(advice, "Mulai blok fokus 15-20 menit tanpa distraksi untuk membangun momentum.")
+	case summary.ActiveMinutes != nil && *summary.ActiveMinutes >= 180:
+		advice = append(advice, "Kamu sudah aktif cukup lama; ambil jeda peregangan/air putih sebelum lanjut.")
+	default:
+		advice = append(advice, "Pertahankan ritme yang sudah jalan dan pilih 1 prioritas kecil berikutnya.")
+	}
+	if summary.TabSwitchCount != nil && *summary.TabSwitchCount >= 20 && len(advice) < 3 {
+		advice = append(advice, "Kurangi pindah tab/notifikasi selama satu blok kerja agar fokus lebih stabil.")
+	}
+	if len(advice) < 3 {
+		advice = append(advice, "Lanjutkan check-in/fokus harian agar rekomendasinya makin personal.")
+	}
+
+	reply := "Berdasarkan data yang ada hari ini"
+	if len(parts) > 0 {
+		reply += " (" + strings.Join(parts, ", ") + ")"
+	}
+	reply += ", saran paling realistis: " + advice[0]
+	if len(advice) > 1 {
+		reply += " " + advice[1]
+	}
+	if !summary.BaselineReady {
+		reply += fmt.Sprintf(" (Baseline masih dipelajari %d/7 hari, jadi ini dari data yang tersedia.)", summary.DataDays)
+	}
+	if len(advice) > 3 {
+		advice = advice[:3]
+	}
+	return reply, advice
+}
+
+func coachPersonalDataNoteFor(summary CoachInputSummary, context string) string {
+	switch context {
+	case "tired", "sleep", "wake":
+		if summary.SleepHours != nil && *summary.SleepHours < 6 {
+			return fmt.Sprintf(" Dari data terakhirmu, tidurmu sekitar %s jam, jadi pemulihan perlu diprioritaskan.", formatMetric(*summary.SleepHours))
+		}
+		if summary.ActiveMinutes != nil && *summary.ActiveMinutes >= 180 {
+			return fmt.Sprintf(" Waktu aktifmu sudah %s menit hari ini, jadi tubuhmu pantas dapat jeda.", formatMetric(*summary.ActiveMinutes))
+		}
+	case "stress":
+		if summary.StressScore != nil && *summary.StressScore >= 70 {
+			return fmt.Sprintf(" Skor stresmu hari ini %s/100, jadi langkah kecil yang menenangkan akan membantu.", formatMetric(*summary.StressScore))
+		}
+		if summary.SleepHours != nil && *summary.SleepHours < 6 {
+			return fmt.Sprintf(" Tidurmu tercatat %s jam, dan itu bisa ikut bikin tubuh/emosi lebih sensitif.", formatMetric(*summary.SleepHours))
+		}
+	case "focus":
+		if summary.FocusScore != nil && *summary.FocusScore > 0 && *summary.FocusScore < 50 {
+			return fmt.Sprintf(" Skor fokusmu hari ini %s/100, jadi mulai dari target kecil akan lebih realistis.", formatMetric(*summary.FocusScore))
+		}
+		if summary.TabSwitchCount != nil && *summary.TabSwitchCount >= 20 {
+			return fmt.Sprintf(" Tercatat %d pindah tab hari ini, jadi mengurangi distraksi bisa bantu banget.", *summary.TabSwitchCount)
+		}
+	}
+	return ""
+}
+
 // buildCoachSmartChatFallback memberikan balasan deterministik yang spesifik
 // sesuai topik pesan user (olahraga ringan saat lelah, peregangan, tidur,
 // mata lelah, cemas, fokus, maupun pertanyaan data) bila LLM sedang tidak
@@ -594,7 +775,7 @@ func buildCoachSmartChatFallback(message string, ticket coachTicket, result *Tod
 				"Tunda olahraga intens; pilih gerak ringan hanya bila tubuh sudah lebih enak.",
 			}
 	case wantsWakeUp:
-		return "Susah bangun pagi biasanya terkait ritme tidur. Coba kunci jam tidur dan bangun yang sama tiap hari, pasang alarm jauh dari tempat tidur, lalu kena paparan cahaya/gerak ringan segera setelah bangun agar tubuh lebih 'nyala'.",
+		return "Susah bangun pagi biasanya terkait ritme tidur. Coba kunci jam tidur dan bangun yang sama tiap hari, pasang alarm jauh dari tempat tidur, lalu kena paparan cahaya/gerak ringan segera setelah bangun agar tubuh lebih 'nyala'." + coachPersonalDataNoteFor(summary, "wake"),
 			[]string{
 				"Tentukan jam tidur tetap malam ini dan hindari layar 30 menit sebelum tidur.",
 				"Taruh alarm jauh dari kasur dan lakukan peregangan 2 menit setelah bangun.",
@@ -637,7 +818,7 @@ func buildCoachSmartChatFallback(message string, ticket coachTicket, result *Tod
 				"Pecah bebanmu jadi satu tugas kecil 10 menit dan tunda sisanya dulu.",
 			}
 	case isTired && !wantsFocusHelp:
-		return "Tubuh yang capek adalah sinyal wajar untuk menurunkan tempo, bukan dipaksa ngebut. Ambil jeda 10–15 menit tanpa layar, minum air putih, dan lakukan peregangan ringan pada bahu serta punggung sebelum memutuskan lanjut atau istirahat.",
+		return "Tubuh yang capek adalah sinyal wajar untuk menurunkan tempo, bukan dipaksa ngebut. Ambil jeda 10–15 menit tanpa layar, minum air putih, dan lakukan peregangan ringan pada bahu serta punggung sebelum memutuskan lanjut atau istirahat." + coachPersonalDataNoteFor(summary, "tired"),
 			[]string{
 				"Istirahat tanpa layar 10 menit sambil minum air putih dan meluruskan punggung.",
 				"Pilih hanya satu tugas terpenting hari ini dan geser tugas non-mendesak.",
