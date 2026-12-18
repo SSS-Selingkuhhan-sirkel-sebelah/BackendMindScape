@@ -226,7 +226,7 @@ var coachInScopeExactWords = map[string]bool{
 	"hidrasi": true, "dehidrasi": true, "sarapan": true, "nutrisi": true, "kafein": true,
 	"meriang": true, "demam": true, "pilek": true, "flu": true, "batuk": true, "sakit": true,
 	"mual": true, "muntah": true, "diare": true, "maag": true, "migrain": true, "vertigo": true,
-	"makan": true, "minum": true, "bangun": true, "pagi": true, "malam": true,
+	"makan": true, "minum": true, "bangun": true,
 }
 
 var coachInScopeTokenPrefixes = []string{
@@ -598,11 +598,30 @@ func hasCoachPersonalWellbeingSignal(normalized string) bool {
 		return false
 	}
 	// Pertanyaan personal/permintaan bantuan tentang kondisi diri.
-	if hasPersonal || hasNeed {
+	if hasPersonal {
 		return true
 	}
-	// Kalimat keluhan singkat (mis. "susah bangun pagi", "pusing banget") tetap in-scope.
-	return len(fields) <= 8
+	if hasNeed {
+		// Hindari false-positive untuk perintah off-topic eksplisit ("terjemahkan ...", dll.)
+		// yang kebetulan mengandung kata domain generik.
+		if isCoachExplicitOffTopicRequest(normalized) {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func isCoachExplicitOffTopicRequest(normalized string) bool {
+	for _, prefix := range coachOffTopicPrefixes {
+		if strings.HasPrefix(normalized, prefix) {
+			return true
+		}
+	}
+	return containsAnyCoachPhrase(normalized, []string{
+		"terjemahkan", "translate", "buatkan kode", "buatkan program", "tulis kode",
+		"resep masakan", "resep kue", "buatkan puisi", "buatkan pantun", "buatkan cerpen",
+	})
 }
 
 func isCoachAppInfoQuery(normalized string) bool {
@@ -730,15 +749,15 @@ func buildCoachScopeResponse(intent coachIntent) (string, []string) {
 			}
 	}
 	if intent == coachIntentNonsense {
-		return "Pesanmu belum terlalu jelas. Aku Mindscape Coach—bisa bantu seputar aplikasi Mindscape (fitur, privasi, cara baca data) dan konsultasi singkat kesehatan mental/fisik (stres, cemas, fokus, tidur, lelah, pola hidup sehat). Tulis pertanyaan atau keluhanmu dengan singkat ya.",
+		return "Pesanmu belum terlalu jelas. Aku Mindscape Coach—bisa bantu seputar aplikasi Mindscape (fitur, privasi, cara baca data) dan konsultasi singkat kesehatan mental dan kesehatan tubuh (stres, cemas, fokus, tidur, lelah, pola hidup sehat). Tulis pertanyaan atau keluhanmu dengan singkat ya.",
 			[]string{
 				"Contoh: 'Aku susah bangun pagi, harus gimana?' atau 'Aku capek tapi perlu olahraga ringan'.",
 				"Contoh: 'Jelaskan jam emas saya' atau 'Data tertinggiku di hari apa?'.",
 			}
 	}
-	return "Maaf, itu di luar cakupan Mindscape Coach. Aku fokus membantu seputar aplikasi Mindscape dan konsultasi kesehatan mental/fisik (stres, fokus, suasana hati, tidur, kelelahan, kebiasaan sehat, olahraga ringan). Coba kirim pertanyaan terkait itu ya.",
+	return "Maaf, itu di luar cakupan Mindscape Coach. Aku fokus membantu seputar aplikasi Mindscape dan konsultasi kesehatan mental (stres, fokus, suasana hati) serta kesehatan tubuh/fisik (tidur, kelelahan, kebiasaan sehat, olahraga ringan). Coba kirim pertanyaan terkait itu ya.",
 		[]string{
-			"Ceritakan keluhan kesehatan mental atau fisikmu hari ini.",
+			"Ceritakan keluhan kesehatan mental atau kesehatan tubuhmu hari ini.",
 			"Tanyakan fitur/data Mindscape-mu, seperti skor stres, waktu aktif, atau jam emas.",
 		}
 }
