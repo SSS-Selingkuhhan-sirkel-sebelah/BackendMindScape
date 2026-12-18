@@ -130,6 +130,29 @@ func TestCoachGeneralDataTicketReadsActivityAndQuest(t *testing.T) {
 	}
 }
 
+func TestCoachCapabilityQuestionsAlwaysAnswered(t *testing.T) {
+	for _, message := range []string{
+		"fitur apa aja yang kamu punya?",
+		"apa yang bisa kamu lakukan?",
+		"kamu bisa apa?",
+		"apa kemampuanmu?",
+	} {
+		if got := classifyCoachMessageWithContext(message, false); got != coachIntentAppInfo {
+			t.Fatalf("classify(%q) = %q, want app_info", message, got)
+		}
+		reply, saran := buildCoachTicketTemplate(issueCoachTicket(message))
+		lower := strings.ToLower(reply)
+		for _, want := range []string{"mindscape coach", "fitur", "data", "tidak mengarang angka"} {
+			if !strings.Contains(lower, want) {
+				t.Fatalf("jawaban %q tidak memuat %q: %s", message, want, reply)
+			}
+		}
+		if len(saran) < 2 {
+			t.Fatalf("jawaban %q tidak punya contoh pertanyaan: %v", message, saran)
+		}
+	}
+}
+
 func TestCoachAppInfoEmptyDataAndConsultantIdentity(t *testing.T) {
 	for _, message := range []string{
 		"Kenapa dataku kosong?",

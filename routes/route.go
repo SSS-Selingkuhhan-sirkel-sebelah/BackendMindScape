@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"log"
 	"strings"
 	"time"
 
@@ -47,8 +48,14 @@ func SetupRoutes(app *fiber.App, cfg *config.Config, db *gorm.DB) {
 	focusDNAService := services.NewFocusDNAService(focusDNARepo, consentRepo)
 	activityService := services.NewActivityService(activityRepo,
 		cfg.ActivityDailyTargetMinutes, cfg.ActivityHeartbeatTimeout, cfg.ActivityResumeWindow)
+	coachLLM := services.NewGeminiClient(cfg)
+	if coachLLM != nil {
+		log.Printf("Coach LLM aktif (provider=gemini, model=%s)", coachLLM.Model())
+	} else {
+		log.Printf("Coach LLM tidak aktif: set GEMINI_API_KEY dan LLM_PROVIDER=gemini; sementara ini pakai jawaban template")
+	}
 	coachService := services.NewCoachService(cfg, coachRepo, analysisService, consentRepo,
-		services.NewGeminiClient(cfg), safetyService, activityService)
+		coachLLM, safetyService, activityService)
 	privacyService := services.NewPrivacyService(privacyRepo)
 	forecastService := services.NewForecastService(forecastRepo, consentRepo)
 	questService := services.NewQuestService(questRepo, consentRepo, analysisService, safetyService)

@@ -101,6 +101,7 @@ var coachStandaloneAppInfoPatterns = []string{
 	"cara hapus data", "cara hapus akun", "bagaimana hapus data", "cara cabut consent",
 	"apa itu consent", "consent itu apa",
 	"fitur apa saja", "fitur apa aja", "apa saja fiturnya", "fitur aplikasi",
+	"fitur apa aja yang kamu punya", "fitur apa yang kamu punya", "apa fitur kamu", "kamu punya fitur apa",
 	"daftar fitur", "apa tujuan aplikasi", "tujuan aplikasi",
 	"apa itu aplikasi ini", "aplikasi ini apa", "aplikasi apa ini",
 	"apakah mindscape", "jelaskan aplikasi ini", "jelaskan tentang aplikasi ini",
@@ -678,6 +679,17 @@ func containsAnyCoachPhrase(text string, phrases []string) bool {
 func buildCoachAppInfoResponse(message string) (string, []string) {
 	normalized := normalizeCrisisText(message)
 	switch {
+	case containsAnyCoachPhrase(normalized, []string{
+		"fitur apa aja yang kamu punya", "fitur apa yang kamu punya", "apa fitur kamu",
+		"kamu punya fitur apa", "fitur apa aja", "fitur apa saja", "apa saja fiturnya",
+		"daftar fitur", "apa yang bisa kamu lakukan", "kamu bisa apa", "bisa bantu apa",
+		"apa yang bisa kamu bantu", "apa kemampuanmu", "apa kemampuan kamu",
+	}):
+		return "Aku Mindscape Coach, asisten percakapan khusus untuk project Mindscape—bukan ChatGPT umum, tapi bisa ngobrol santai dan menjawab apa saja selama masih terkait aplikasi, data kamu, dan kesehatan harian. Fitur/kemampuanku: (1) jelaskan fitur Mindscape (check-in, Focus Room & waktu aktif, Focus DNA/jam emas, prakiraan burnout 7 hari, Recharge Quest, laporan mingguan, consent/privasi, safety); (2) jawab dari data yang sudah ada (waktu aktif/fokus, sesi & pindah tab, skor stres/fokus, tidur, mood, quest, jam produktif, rekor harian); (3) kasih saran praktis aman untuk stres, fokus, tidur, lelah, postur, dan kebiasaan sehat. Aku tidak mendiagnosis, tidak meminta data pribadi, dan tidak mengarang angka.",
+			[]string{
+				"Contoh: 'Berapa lama waktu aktifku sekarang?' atau 'Jelaskan cara kerja Focus DNA'.",
+				"Contoh: 'Aku capek, saran gerak ringan apa?' atau 'Data apa saja yang bisa kamu lihat?'.",
+			}
 	case containsAnyCoachPhrase(normalized, []string{"focus dna", "jam emas", "jam lesu"}):
 		return "Focus DNA di Mindscape mengelompokkan pola ritme fokus per jam dari data perilaku agregatmu (menggunakan K-Means) menjadi zona Jam Emas (paling fokus), Stabil, dan Jam Lesu (rawan terdistraksi), lengkap dengan rekomendasi durasi blok fokus optimal. Ini pola kebiasaan, bukan alat diagnosis medis.",
 			[]string{
