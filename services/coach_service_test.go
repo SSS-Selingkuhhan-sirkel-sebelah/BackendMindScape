@@ -290,6 +290,11 @@ func TestClassifyCoachMessageScope(t *testing.T) {
 		{"Aku nyaman pakai aplikasi ini.", coachIntentOnTopic},
 		{"Aku menghargai aplikasi ini.", coachIntentOnTopic},
 		{"Beberapa hal membuat fokusku sulit.", coachIntentOnTopic},
+		{"Aku susah bangun pagi, capek terus. Harus gimana?", coachIntentOnTopic},
+		{"Lagi pilek dan badan pegel, enaknya olahraga nggak?", coachIntentOnTopic},
+		{"Gimana cara biar ga gampang sakit?", coachIntentOnTopic},
+		{"Aku lagi demam ringan, sebaiknya istirahat gimana?", coachIntentOnTopic},
+		{"Kenapa aku gampang cemas sebelum presentasi?", coachIntentOnTopic},
 		{"", coachIntentOnTopic},
 	}
 	for _, tc := range cases {
@@ -336,7 +341,7 @@ func TestParseCoachChatTruncatesToPoint(t *testing.T) {
 	payload, err := json.Marshal(map[string]any{
 		"scope": "on_topic",
 		"reply": long,
-		"saran": []string{"saran 1", "saran 2", "saran 3"},
+		"saran": []string{"saran 1", "saran 2", "saran 3", "saran 4"},
 	})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -348,8 +353,8 @@ func TestParseCoachChatTruncatesToPoint(t *testing.T) {
 	if got := len(strings.Fields(parsed.Reply)); got > CoachMaxChatWords {
 		t.Fatalf("jumlah kata chat = %d, want <= %d", got, CoachMaxChatWords)
 	}
-	if len(parsed.Saran) != 2 {
-		t.Fatalf("saran chat harus dipotong ke 2, dapat %d", len(parsed.Saran))
+	if len(parsed.Saran) != 3 {
+		t.Fatalf("saran chat harus dipotong ke 3, dapat %d", len(parsed.Saran))
 	}
 }
 

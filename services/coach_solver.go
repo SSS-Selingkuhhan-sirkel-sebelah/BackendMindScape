@@ -570,6 +570,9 @@ func buildCoachSmartChatFallback(message string, ticket coachTicket, result *Tod
 	wantsSleep := containsAnyCoachPhrase(normalized, []string{
 		"tidur", "tidurku", "ngantuk", "mengantuk", "begadang", "insomnia", "susah tidur", "sulit tidur",
 	})
+	wantsWakeUp := containsAnyCoachPhrase(normalized, []string{
+		"susah bangun", "sulit bangun", "bangun pagi", "bangun siang", "kebangun", "telat bangun", "malas bangun",
+	})
 	wantsCalmOrAnxiety := containsAnyCoachPhrase(normalized, []string{
 		"cemas", "panik", "gelisah", "khawatir", "overthinking", "kepikiran", "kewalahan",
 		"overwhelmed", "burnout", "sedih", "galau", "down", "tertekan", "sesak",
@@ -578,8 +581,25 @@ func buildCoachSmartChatFallback(message string, ticket coachTicket, result *Tod
 		"prokrastinasi", "menunda", "nunda", "malas", "mager", "terdistraksi", "distraksi",
 		"sulit fokus", "susah fokus", "konsentrasi", "skripsi", "deadline", "ujian",
 	})
+	wantsSickMild := containsAnyCoachPhrase(normalized, []string{
+		"pilek", "flu", "demam", "batuk", "meriang", "sakit", "ga enak badan", "gak enak badan", "kurang fit", "mual",
+	})
 
 	switch {
+	case wantsSickMild:
+		return "Kalau badan lagi kurang fit (mis. pilek/demam ringan/meriang), prioritaskan pemulihan: istirahat cukup, minum air hangat, makan bergizi yang mudah dicerna, dan hindari olahraga berat dulu. Aktivitas ringan seperti peregangan pelan boleh jika badan terasa sanggup.",
+			[]string{
+				"Istirahat, perbanyak minum air, dan pantau suhu/keluhan selama 24–48 jam.",
+				"Kalau demam tinggi, sesak, nyeri berat, atau keluhan memburuk/lebih dari 3 hari, periksakan ke tenaga kesehatan.",
+				"Tunda olahraga intens; pilih gerak ringan hanya bila tubuh sudah lebih enak.",
+			}
+	case wantsWakeUp:
+		return "Susah bangun pagi biasanya terkait ritme tidur. Coba kunci jam tidur dan bangun yang sama tiap hari, pasang alarm jauh dari tempat tidur, lalu kena paparan cahaya/gerak ringan segera setelah bangun agar tubuh lebih 'nyala'.",
+			[]string{
+				"Tentukan jam tidur tetap malam ini dan hindari layar 30 menit sebelum tidur.",
+				"Taruh alarm jauh dari kasur dan lakukan peregangan 2 menit setelah bangun.",
+				"Paparkan diri ke cahaya pagi dan minum air putih untuk memicu energi.",
+			}
 	case wantsExercise && isTired:
 		return "Saat badan sedang capek, jangan paksakan kardio berat. Pilih olahraga pemulihan intensitas ringan 5–10 menit: jalan kaki santai, putar bahu dan leher perlahan, serta peregangan punggung sambil napas panjang agar peredaran darah lancar tanpa menguras sisa energimu.",
 			[]string{
